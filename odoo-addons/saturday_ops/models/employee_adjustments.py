@@ -1,3 +1,4 @@
+from collections import Counter
 from math import isfinite
 
 from odoo import api, fields, models
@@ -40,6 +41,7 @@ class EmployeeCorrection(models.Model):
     settlement_id = fields.Many2one('sat.employee.settlement', ondelete='restrict', check_company=True)
     reference = fields.Char(required=True)
     reason = fields.Char(required=True)
+    native_reversal_id = fields.Many2one('account.move', check_company=True, ondelete='restrict', groups='account.group_account_readonly')
     before = fields.Char(required=True)
     after = fields.Char(required=True)
     _unique_reference = models.Constraint('UNIQUE(company_id, reference)', 'This correction reference already exists.')
@@ -67,6 +69,7 @@ class EmployeeCorrection(models.Model):
                 raise ValidationError('Correction reference already used for different details.')
             return existing
         lock_target(record)
+        native_reversal = False
         if kind == 'wage':
             if base + overtime < record.paid_cents + record.deducted_cents:
                 raise ValidationError('Corrected wage cannot be below recorded payments and deductions.')
@@ -76,17 +79,20 @@ class EmployeeCorrection(models.Model):
             if record.voided:
                 raise ValidationError('This record is already voided.')
             if record.payment_match_ids:
-                raise ValidationError('Accounting-linked entries cannot be voided here. Use the approved accounting correction procedure.')
+                native_reversal = record.payment_match_ids._reversal_evidence().id
             if kind == 'advance' and record.settlement_ids.filtered(lambda line: not line.voided):
                 raise ValidationError('Void the related deductions before correcting this advance.')
             before = (str(record.amount_cents) if kind == 'advance'
                       else f'{record.paid_cents}/{record.deduction_cents}')
             record._void()
-        return super().create({
+        audit = {
             'company_id': self.env.company.id, 'employee_id': record.employee_id.id,
             'kind': kind, kind + '_id': record.id, 'reference': ref,
             'reason': reason, 'before': before, 'after': after,
-        })
+        }
+        if native_reversal:
+            audit['native_reversal_id'] = native_reversal
+        return super().create(audit)
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -126,6 +132,35 @@ class EmployeePaymentMatch(models.Model):
                 or self.env['account.move'].search_count([
                     ('reversed_entry_id', '=', payment.move_id.id), ('state', '=', 'posted')])):
             raise ValidationError('Native payment must be paid, posted, unreversed, outbound LKR, and match the employee contact, date and amount.')
+
+    def _reversal_evidence(self):
+        self.ensure_one()
+        if not self.env.user.has_group('account.group_account_readonly'):
+            raise AccessError('Accounting read access is required for linked corrections.')
+        payment = self.payment_id
+        original = payment.move_id
+        if not original:
+            raise ValidationError('Native payment journal entry is missing.')
+        if payment.state == 'canceled' and original.state == 'cancel':
+            return original
+        if original.state != 'posted':
+            raise ValidationError('Native payment must be canceled or fully reversed in Accounting first.')
+        reversals = original.reversal_move_ids.filtered(lambda move: move.state == 'posted')
+        if len(reversals) != 1:
+            raise ValidationError('A single full native posted reversal is required.')
+        reversal = reversals
+        if reversal.reversal_move_ids.filtered(lambda move: move.state == 'posted'):
+            raise ValidationError('Native reversal was itself reversed.')
+
+        def lines(move, sign):
+            return Counter((line.account_id.id, line.partner_id.id, line.currency_id.id,
+                            line.company_currency_id.round(sign * line.balance),
+                            line.currency_id.round(sign * line.amount_currency))
+                           for line in move.line_ids)
+
+        if lines(original, -1) != lines(reversal, 1):
+            raise ValidationError('Native reversal does not fully offset the original payment.')
+        return reversal
 
     @api.model
     def _match(self, kind, record_id, payment_id):

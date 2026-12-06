@@ -41,7 +41,15 @@ def wage_row(wage):
 
 def accounting_status(record):
     if record.voided:
-        return 'voided'
+        if not record.payment_match_ids:
+            return 'voided'
+        if not request.env.user.has_group('account.group_account_readonly'):
+            return 'voided (linked)'
+        try:
+            record.payment_match_ids._reversal_evidence()
+        except (ValidationError, AccessError):
+            return 'voided (review)'
+        return 'voided (accounting reversed)'
     if not record.payment_match_ids:
         return 'unverified'
     if not request.env.user.has_group('account.group_account_readonly'):
