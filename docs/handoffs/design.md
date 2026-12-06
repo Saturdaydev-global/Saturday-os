@@ -1,0 +1,7 @@
+# Design handoff — 2026-12-07
+
+- Workstream: `work/design`; inspected base `bd42b6e5433840b3deb206f4ba125c0c58005e0d` via RezSat. Read AGENTS, PRODUCT, HANDOFF, ACCEPTANCE, PARALLEL (including main), current React shell/CSS, stock unit and native HTTP tests, and RezSat frontend-engineering skill. Open-issue search returned no results.
+- Owner supplied an ERP/POS reference with a persistent labelled sidebar, lime active highlight, neutral shell, soft surfaces and prominent numbers. This is inspiration, not approval. Discuss which aspects to adopt, including accent, surface treatment, navigation and density. Product contract requires neutral surfaces, one accent, Stock Finder first and no ornamental dashboard filler.
+- Current UI has Stock Finder, Management and sign-out only; stock query filters, exact available quantity, reservation distinction, timestamps, pagination and loading/error/empty behavior exist in source. Preserve these semantics. Other modules must remain driven by real workflows and permissions.
+- No approved visual specifications, Figma files or application changes in this session. No tests executed (documentation-only discovery); UI-01 remains unverified. No shared-file edits.
+- Next: obtain owner direction before establishing tokens, shell/navigation and Stock Finder/billing/production interaction specifications under docs/design/. Coordinate approved specs with work/frontend; feature engineering can continue with current styling. Open a focused PR to main when approved specs are committed.
