@@ -22,5 +22,13 @@
       "icons/icon.ico"
     ],
     "createUpdaterArtifacts": false
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [],
+      "requireSignedVersion": true,
+      "allowDowngrades": false
+    }
   }
 }

@@ -160,6 +160,17 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
+      - name: Prepare Windows signing toolchain
+        working-directory: frontend
+        run: |
+          rustup update stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo install tauri-cli --version 2.13.0 --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo tauri icon public/icon-512.png
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Configure and build signed Windows installer
         working-directory: frontend
         env:
@@ -169,15 +180,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          rustup update stable
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo install tauri-cli --version 2.13.0 --locked
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo tauri icon public/icon-512.png
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python ../deployment/configure_desktop.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo tauri build --bundles nsis --config src-tauri/release.generated.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

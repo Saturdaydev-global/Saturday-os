@@ -20,5 +20,6 @@ if not key or not os.environ.get("TAURI_SIGNING_PRIVATE_KEY"):
 version = json.loads(Path("package.json").read_text())["version"]
 config = {"version": version, "bundle": {"createUpdaterArtifacts": True},
           "plugins": {"updater": {"pubkey": key, "endpoints": [base + "/latest.json"],
+                                  "requireSignedVersion": True, "allowDowngrades": False,
                                   "windows": {"installMode": "passive"}}}}
 Path("src-tauri/release.generated.json").write_text(json.dumps(config), encoding="utf-8")
