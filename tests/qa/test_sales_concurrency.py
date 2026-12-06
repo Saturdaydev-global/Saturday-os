@@ -148,7 +148,15 @@ class CommittedSalesRace(unittest.TestCase):
         status, reopened = session(login).request("/sat/api/sales/order/" + str(success["id"]))
         self.assertEqual(status, 200)
         self.assertEqual((reopened["outstanding"], reopened["fulfillment"]), (0, "dispatched"))
-        print("Committed independent-session races: last stock, cancellation, same-key bill/payment, dispatch")
+        for download in (0, 1):
+            path = "/sat/api/sales/bill/" + str(success["id"]) + "?download=" + str(download)
+            with fresh.opener.open(origin + path, timeout=90) as response:
+                self.assertEqual(response.status, 200)
+                self.assertIn("application/pdf", response.headers.get("Content-Type", ""))
+                self.assertIn("attachment" if download else "inline",
+                              response.headers.get("Content-Disposition", ""))
+                self.assertTrue(response.read().startswith(b"%PDF-"))
+        print("Committed independent-session races: last stock, cancellation, same-key bill/payment, dispatch, PDF")
 
 
 if __name__ == "__main__":
