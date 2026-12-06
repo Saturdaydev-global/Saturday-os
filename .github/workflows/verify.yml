@@ -39,8 +39,7 @@ jobs:
         working-directory: frontend
       - name: Check release versions
         run: python deployment/check_versions.py
-      - name: Require committed desktop lockfile before release
-        if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
+      - name: Require committed desktop lockfile
         run: git ls-files --error-unmatch frontend/src-tauri/Cargo.lock
       - name: Measure compressed frontend
         run: python deployment/bundle_size.py
@@ -62,19 +61,21 @@ jobs:
           docker compose run --rm -T odoo odoo shell -d saturday --no-http < deployment/smoke_seed.py
           docker compose up -d --no-build odoo
       - name: Install browser test runner
+        id: browser_install
         run: |
           python -m pip install playwright==1.56.0
           python -m playwright install --with-deps chromium
       - name: Browser smoke test
         run: python deployment/browser_smoke.py
       - name: Obtain independent QA suite if not yet merged
-        if: ${{ hashFiles('tests/e2e/test_stock.py') == '' }}
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.browser_install.outcome == 'success' && hashFiles('tests/e2e/test_stock.py') == '' }}
         uses: actions/checkout@v4
         with:
           ref: fc5fc9e33218256b02b02c8d9fee253abf0d3a5b
           path: .qa-source
           persist-credentials: false
       - name: Run independent QA browser and API tests
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.browser_install.outcome == 'success' }}
         env:
           SAT_QA_DISPOSABLE: '1'
           SAT_QA_PASSWORD: ci-only-independent-qa-password
@@ -88,7 +89,7 @@ jobs:
           docker compose run --rm -T -e SAT_QA_DISPOSABLE -e SAT_QA_PASSWORD odoo odoo shell -d saturday --no-http < "$qa_root/tests/qa/seed_stock.py" > "$RUNNER_TEMP/sat-qa-seed.log"
           tail -n 1 "$RUNNER_TEMP/sat-qa-seed.log" > "$SAT_QA_FIXTURE"
           python -m json.tool "$SAT_QA_FIXTURE" >/dev/null
-          python "$qa_root/tests/e2e/test_stock.py" 2>&1 | tee independent-qa.log
+          python -m unittest discover -s "$qa_root/tests/e2e" -p 'test_*.py' -v 2>&1 | tee independent-qa.log
           grep -Eq '^Ran [1-9][0-9]* tests? in ' independent-qa.log
           grep -qx 'OK' independent-qa.log
       - name: Rehearse database and filestore restore
@@ -129,30 +130,7 @@ jobs:
       - name: Clean up test database
         if: always()
         run: docker compose down -v
-  desktop-lock:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - name: Generate initial Rust lockfile
-        working-directory: frontend/src-tauri
-        run: |
-          if [ -f Cargo.lock ]; then
-            cargo metadata --locked --no-deps --format-version 1 >/dev/null
-          else
-            cargo generate-lockfile
-            # Temporary bootstrap: expose only public dependency metadata for connector recovery.
-            python -c 'from pathlib import Path; import base64; s=base64.b64encode(Path("Cargo.lock").read_bytes()).decode(); print("\n".join("LOCK64:"+s[i:i+3000] for i in range(0,len(s),3000)))'
-          fi
-          sha256sum Cargo.lock
-      - uses: actions/upload-artifact@v4
-        with:
-          name: desktop-lock
-          path: frontend/src-tauri/Cargo.lock
-          if-no-files-found: error
-          retention-days: 7
   windows:
-    needs: desktop-lock
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
@@ -166,10 +144,6 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
-      - uses: actions/download-artifact@v4
-        with:
-          name: desktop-lock
-          path: frontend/src-tauri
       - name: Build unsigned installer for verification
         working-directory: frontend
         env:
@@ -181,10 +155,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo tauri icon public/icon-512.png
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (Test-Path src-tauri/Cargo.lock) {
-            cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 | Out-Null
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          git ls-files --error-unmatch src-tauri/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo tauri build --bundles nsis -- --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git diff --exit-code -- src-tauri/Cargo.lock
