@@ -1,0 +1,30 @@
+name: Verify
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+        working-directory: frontend
+      - run: npm test
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+      - run: python -m compileall -q odoo-addons
+      - run: docker build -t saturday-operations:local .
+      - name: Run native Odoo API integration tests
+        env:
+          DB_PASSWORD: ci-only-ephemeral-password
+        run: |
+          docker compose up -d db
+          docker compose run --rm odoo odoo -d saturday -i saturday_ops --without-demo=all --test-tags=/saturday_ops --workers=0 --max-cron-threads=0 --stop-after-init
+      - name: Clean up test database
+        if: always()
+        run: DB_PASSWORD=ci-only-ephemeral-password docker compose down -v

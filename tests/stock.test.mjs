@@ -1,0 +1,13 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {stockQuery,canFulfil,formatQuantity} from '../frontend/src/domain.ts';
+test('quantity equal to free stock can be fulfilled',()=>assert.equal(canFulfil(100,'100'),true));
+test('one piece above free stock is rejected',()=>assert.equal(canFulfil(100,'101'),false));
+test('zero stock cannot fulfil an order',()=>assert.equal(canFulfil(0,'1'),false));
+test('negative stock cannot fulfil an order',()=>assert.equal(canFulfil(-3,'1'),false));
+test('invalid and non-integer quantities are rejected',()=>{for(const x of ['','0','-1','1.5','1e3','Infinity','9007199254740992','abc'])assert.equal(canFulfil(10,x),null)});
+test('invalid server quantity is not displayed as an answer',()=>assert.equal(canFulfil(NaN,'1'),null));
+test('filter IDs are deduplicated and sorted',()=>{const url=new URL(stockQuery(4,2,{7:13,8:11,9:13,10:0}), 'https://example.test');assert.equal(url.searchParams.get('values'),'11,13');assert.equal(url.searchParams.get('template_id'),'4');assert.equal(url.searchParams.get('warehouse_id'),'2')});
+test('unselected filters are omitted',()=>assert.equal(new URL(stockQuery(1,2,{1:0}), 'https://example.test').searchParams.has('values'),false));
+test('pagination passes through',()=>assert.equal(new URL(stockQuery(1,2,{},3),'https://example.test').searchParams.get('page'),'3'));
+test('quantity formatting keeps fractional units',()=>assert.equal(formatQuantity(1234.5),'1,234.5'));
