@@ -2,6 +2,7 @@ import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {get,type Catalog,type Attribute} from '../../api';
 import {formatQuantity} from '../../domain';
 import {mutate,MutationError,type Action,type Bill,type History,type Options,type Pending,type Variant,type Variants} from './api';
+import {clearIntent,intentStorageKey,loadIntent,saveIntent} from './intent';
 import './sales.css';
 
 const lkr=(n:number)=>new Intl.NumberFormat('en-LK',{style:'currency',currency:'LKR'}).format(n);
@@ -79,6 +80,8 @@ export function Sales(){
   const [refresh,setRefresh]=useState(0);
   const [bill,setBill]=useState<Bill>();
   const [pending,setPending]=useState<Pending>();
+  const [intentReady,setIntentReady]=useState(false);
+  const [intentError,setIntentError]=useState('');
   const [busy,setBusy]=useState(false);
   const inFlight=useRef(false);
   const [error,setError]=useState('');
@@ -109,25 +112,68 @@ export function Sales(){
       .catch(e=>{if(!c.signal.aborted)setLoadError(e.message)});
     return()=>c.abort();
   },[historyPage,refresh]);
+  const scope=options?.scope;
+  useEffect(()=>{
+    setIntentReady(false);
+    setPending(undefined);
+    setIntentError('');
+    if(!scope)return;
+    const activeScope=scope;
+    function recover(){
+      try{
+        setPending(loadIntent(localStorage,activeScope));
+        setIntentError('');setIntentReady(true);
+      }catch{
+        setIntentReady(false);setIntentError('Sales request storage is unavailable or invalid. Contact Management before submitting.');
+      }
+    }
+    recover();
+    function changed(event:StorageEvent){
+      if(event.key===null||event.key===intentStorageKey(activeScope))recover();
+    }
+    window.addEventListener('storage',changed);
+    return()=>window.removeEventListener('storage',changed);
+  },[scope]);
   function reset(){
     setBill(undefined);setItems([empty(++sequence.current)]);setCustomer(0);setName('');
     setNewCustomer(false);setAmount('');setMethod(0);setReference('');setError('');
     setCustomerQuery('');setCustomerPage(1);
   }
   async function submit(next:Pending){
-    if(inFlight.current||!options)return;
-    inFlight.current=true;setBusy(true);setError('');setPending(next);
+    if(inFlight.current||!options||!intentReady)return;
+    if(!navigator.onLine){setError('No connection. Reconnect before submitting.');return}
+    if(!navigator.locks){setError('This browser cannot safely coordinate billing requests. Use a supported secure browser.');return}
+    const requestScope=options.scope;
+    inFlight.current=true;setBusy(true);setError('');
     try{
-      const result=await mutate(next,options.csrf);
-      setBill(result);setPending(undefined);setAmount('');setReference('');
-      setHistoryPage(1);setRefresh(n=>n+1);
-    }catch(e){
-      setError(e instanceof Error?e.message:'No confirmed result. Retry the same request.');
-      if(e instanceof MutationError&&!e.retry)setPending(undefined);
+      await navigator.locks.request(intentStorageKey(requestScope),{ifAvailable:true},async lock=>{
+        if(!lock){setError('Another tab is processing a sales request. Refresh and retry.');return}
+        const stored=loadIntent(localStorage,requestScope);
+        if(stored&&JSON.stringify(stored)!==JSON.stringify(next)){
+          setPending(stored);setError('An unresolved sales request already exists. Retry it first.');return;
+        }
+        saveIntent(localStorage,requestScope,next);
+        setPending(next);
+        try{
+          const result=await mutate(next,options.csrf,requestScope);
+          clearIntent(localStorage,requestScope,next);
+          setBill(result);setPending(undefined);setAmount('');setReference('');
+          setHistoryPage(1);setRefresh(n=>n+1);
+        }catch(e){
+          setError(e instanceof Error?e.message:'No confirmed result. Retry the same request.');
+          // Only a response tied to the original attempt can confirm that no
+          // earlier unknown submission committed. Never discard a recovered intent.
+          if(!stored&&e instanceof MutationError&&e.rolledBack){
+            clearIntent(localStorage,requestScope,next);setPending(undefined);
+          }
+        }
+      });
+    }catch{
+      setIntentReady(false);setIntentError('Could not safely save or resolve the sales request. Refresh before continuing.');
     }finally{inFlight.current=false;setBusy(false)}
   }
   function start(action:Action,data:Record<string,unknown>){
-    if(pending||inFlight.current)return;
+    if(pending||inFlight.current||!intentReady)return;
     if(!globalThis.crypto?.randomUUID){setError('Secure connection required for billing.');return}
     void submit({action,payload:{...data,key:crypto.randomUUID()}});
   }
@@ -141,7 +187,7 @@ export function Sales(){
       items:items.map(i=>({productId:i.product?.id,quantity:Number(i.quantity),price:options?.canEditPrice&&i.priceEdited?i.price:null}))});
   }
   const total=items.reduce((sum,i)=>sum+(Number(i.quantity)||0)*(Number(i.price)||0),0);
-  const blocked=busy||!!pending||!options;
+  const blocked=busy||!!pending||!options||!intentReady;
   async function openOrder(id:number){
     if(inFlight.current)return;
     inFlight.current=true;setBusy(true);setError('');
@@ -152,10 +198,10 @@ export function Sales(){
   return <>
     <header><h1>Sales &amp; billing</h1><button className="secondary" disabled={busy} onClick={()=>{setLoadError('');setRefresh(n=>n+1);if(bill&&!pending)void openOrder(bill.id)}}>Refresh history</button></header>
     {loadError&&<p className="error" role="alert">{loadError} Sales requires inventory, sales and invoicing access, and LKR configuration.</p>}
+    {intentError&&<p role="alert" className="error">{intentError}</p>}
     {error&&<p role="alert" className="error">{error}</p>}
     {pending&&<section className="sales-retry" role="status"><p>{busy?'Processing…':'Result not confirmed. Retry the same request before creating another.'}</p>
-      {!busy&&<><button className="secondary" disabled={!options} onClick={()=>void submit(pending)}>Retry request</button>
-      <button className="secondary" onClick={()=>{if(confirm('Check sales history before submitting again. Discard this retry?')){setPending(undefined);setRefresh(n=>n+1)}}}>Discard retry</button></>}
+      {!busy&&<><button className="secondary" disabled={!options||!intentReady} onClick={()=>void submit(pending)}>Retry request</button><p className="small">If the request cannot be resolved, contact Management. Do not enter it again.</p></>}
     </section>}
     {!bill&&catalog&&options&&<form onSubmit={generate}>
       <fieldset disabled={blocked} className="sales-form">

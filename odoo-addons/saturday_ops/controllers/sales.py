@@ -48,12 +48,20 @@ def label(value, maximum=120, required=True):
     return value.strip()
 
 
+def request_scope():
+    env = request.env
+    return hashlib.sha256(json.dumps([env.cr.dbname, env.uid, env.company.id]).encode()).hexdigest()
+
+
 def payload_and_key(payload):
     if not isinstance(payload, str) or len(payload) > 40000:
         raise BadRequest('Invalid request.')
     try:
         data = json.loads(payload)
         key = str(UUID(data['key']))
+        scope = data.pop('scope')
+        if scope != request_scope():
+            raise Forbidden('Sign in to the original sales account and company.')
         fingerprint = hashlib.sha256(json.dumps(
             [request.env.uid, data], sort_keys=True, allow_nan=False).encode()).hexdigest()
     except (ValueError, KeyError, TypeError, AttributeError):
@@ -157,21 +165,32 @@ def lock(record):
 
 def mutation(action, payload):
     require_sales()
+    key = None
     try:
         # A handled validation or duplicate-key error must roll back every native write.
         with request.env.cr.savepoint():
             data, key, fingerprint = payload_and_key(payload)
             result = action(data, key, fingerprint)
-        return json_response(result)
+        return json_response(dict(result, requestKey=key, scope=request_scope(), outcome='committed'))
     except AccessError:
         raise Forbidden('You do not have permission for this operation.')
     except UserError as error:
-        return request.make_json_response({'error': str(error)}, status=400,
-                                          headers=[('Cache-Control', 'no-store')])
+        return rejected(str(error), 400, key)
     except UniqueViolation:
-        return request.make_json_response({'error': 'Duplicate request is being processed. Retry with the same key.', 'retry': True}, status=409)
-    except (BadRequest, Conflict, NotFound) as error:
-        return request.make_json_response({'error': error.description, 'retry': 'Retry.' in error.description}, status=error.code)
+        return rejected('Duplicate request is being processed. Retry with the same key.', 409, key, retry=True)
+    except (BadRequest, Conflict, NotFound, Forbidden) as error:
+        # The savepoint rolled back this attempt. This is not proof that a previous
+        # unknown attempt did not commit; the client retains recovered intents.
+        return rejected(error.description, error.code, key,
+                        retry=error.code in (403, 404) or 'Retry.' in error.description
+                        or 'Request key already used' in error.description)
+
+
+def rejected(message, status, key, retry=False):
+    return request.make_json_response({
+        'error': message, 'retry': retry, 'requestKey': key,
+        'scope': request_scope(), 'outcome': 'unknown' if retry or not key else 'rolled_back',
+    }, status=status, headers=[('Cache-Control', 'no-store')])
 
 
 class SaturdaySales(http.Controller):
@@ -189,7 +208,7 @@ class SaturdaySales(http.Controller):
             ('type', '=', 'contact'),
         ], order='name,id', offset=offset, limit=51)
         return json_response({
-            'csrf': request.csrf_token(), 'canEditPrice': env.user.has_group('sales_team.group_sale_manager'),
+            'csrf': request.csrf_token(), 'scope': request_scope(), 'canEditPrice': env.user.has_group('sales_team.group_sale_manager'),
             'canCreateCustomer': env['res.partner'].has_access('create'),
             'customers': [{'id': p.id, 'name': p.name} for p in partners[:50]],
             'moreCustomers': len(partners) > 50,
@@ -302,8 +321,9 @@ class SaturdaySales(http.Controller):
             raise Conflict('Stock is being updated by another request. Retry.')
         order = order_model.create({
             'partner_id': partner.id, 'warehouse_id': warehouse.id, 'company_id': env.company.id,
-            'user_id': env.uid, 'order_line': lines, 'sat_sale_key': key, 'sat_sale_hash': fingerprint,
+            'user_id': env.uid, 'order_line': lines,
         })
+        order._sat_set_request(key, fingerprint)
         if order.currency_id.name != 'LKR':
             raise BadRequest('Customer pricelist must use LKR.')
         for line, price in zip(order.order_line, overrides):
@@ -410,7 +430,7 @@ class SaturdaySales(http.Controller):
         payments = wizard._create_payments().with_env(env)
         if len(payments) != 1 or payments.currency_id != invoice.currency_id:
             raise UserError('Expected one payment in the invoice currency.')
-        payments.write({'sat_sale_key': key, 'sat_sale_hash': fingerprint})
+        payments._sat_set_request(key, fingerprint)
         if invoice.currency_id.compare_amounts(invoice.amount_residual, balance - amount) != 0:
             raise UserError('Payment did not reconcile. Check the configured outstanding account.')
         return summary(order)

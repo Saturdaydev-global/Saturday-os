@@ -32,7 +32,7 @@ def main():
         assert response.json().get('result', {}).get('uid'), 'Authentication failed'
         options = client.get(base + '/sat/api/sales/options', timeout=30)
         options.raise_for_status()
-        return client, options.json()['csrf']
+        return client, options.json()['csrf'], options.json()['scope']
 
     def stock(client):
         response = client.get(base + '/sat/api/stock', params={
@@ -42,9 +42,9 @@ def main():
         row = next(row for row in response.json()['rows'] if row['id'] == product)
         return row['onHand'], row['reserved'], row['available']
 
-    def send(client, csrf, action, data):
+    def send(client, csrf, scope, action, data):
         return client.post(base + '/sat/api/sales/' + action, data={
-            'csrf_token': csrf, 'payload': json.dumps(data),
+            'csrf_token': csrf, 'payload': json.dumps(dict(data, scope=scope)),
         }, timeout=60)
 
     clients = [session(), session()]
@@ -54,11 +54,11 @@ def main():
         barrier = Barrier(2)
 
         def order(index):
-            client, csrf = clients[index]
+            client, csrf, scope = clients[index]
             data = {'key': str(uuid4()), 'warehouseId': warehouse, 'customerId': customer,
                     'items': [{'productId': product, 'quantity': quantity, 'price': None}]}
             barrier.wait(timeout=10)
-            return index, data, send(client, csrf, 'generate', data)
+            return index, data, send(client, csrf, scope, 'generate', data)
 
         with ThreadPoolExecutor(max_workers=2) as executor:
             results = list(executor.map(order, range(2)))
@@ -70,20 +70,20 @@ def main():
         assert loser[2].status_code == 409, loser[2].status_code
         index, data, bill = winners[0]
         assert bill['fulfillment'] == 'reserved', bill
-        client, csrf = clients[index]
+        client, csrf, scope = clients[index]
         assert stock(client) == (quantity, quantity, 0)
-        retry = send(client, csrf, 'generate', data)
+        retry = send(client, csrf, scope, 'generate', data)
         retry.raise_for_status()
         assert retry.json()['id'] == bill['id']
-        loser_client, loser_csrf = clients[loser[0]]
-        assert send(loser_client, loser_csrf, 'generate', loser[1]).status_code == 409
-        cancelled = send(client, csrf, 'cancel', {'key': str(uuid4()), 'orderId': bill['id']})
+        loser_client, loser_csrf, loser_scope = clients[loser[0]]
+        assert send(loser_client, loser_csrf, loser_scope, 'generate', loser[1]).status_code == 409
+        cancelled = send(client, csrf, scope, 'cancel', {'key': str(uuid4()), 'orderId': bill['id']})
         cancelled.raise_for_status()
         assert cancelled.json()['fulfillment'] == 'cancelled'
         assert stock(client) == initial
         print('Concurrent final-stock reservation, retry and release passed.')
     finally:
-        for client, _ in clients:
+        for client, _, _ in clients:
             client.close()
 
 

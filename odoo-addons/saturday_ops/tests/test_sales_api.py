@@ -2,6 +2,7 @@ import json
 from uuid import uuid4
 
 from odoo import Command
+from odoo.exceptions import AccessError
 from odoo.tests import HttpCase, tagged
 from odoo.tests.common import new_test_user
 
@@ -85,10 +86,11 @@ class TestSalesApi(HttpCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertTrue(response.json()['canCreateCustomer'])
         self.csrf = response.json()['csrf']
+        self.scope = response.json()['scope']
 
     def post(self, action, data):
         return self.url_open('/sat/api/sales/' + action,
-            data={'csrf_token': self.csrf, 'payload': json.dumps(data)})
+            data={'csrf_token': self.csrf, 'payload': json.dumps(dict(data, scope=data.get('scope', self.scope)))})
 
     def bill_data(self, quantity=10):
         return {'key': str(uuid4()), 'warehouseId': self.warehouse.id,
@@ -176,6 +178,7 @@ class TestSalesApi(HttpCase):
         options = self.url_open('/sat/api/sales/options').json()
         self.assertFalse(options['canCreateCustomer'])
         self.csrf = options['csrf']
+        self.scope = options['scope']
         self.assertEqual(self.post('generate', invalid).status_code, 403)
         self.authenticate(self.no_sales.login, self.no_sales.login)
         self.assertEqual(self.url_open('/sat/api/sales/options').status_code, 403)
@@ -200,3 +203,65 @@ class TestSalesApi(HttpCase):
         self.assertIn(rejected.status_code, (400, 403))
         self.env.invalidate_all()
         self.assertFalse(self.env['sale.order'].search([('sat_sale_key', '=', data['key'])]))
+
+    def test_lost_response_reauthentication_and_scope(self):
+        self.login()
+        data = self.bill_data(1)
+        first_scope = self.scope
+        # Ignore the committed response, then start a fresh authenticated session.
+        self.assertEqual(self.post('generate', data).status_code, 200)
+        self.login()
+        self.assertEqual(self.scope, first_scope)
+        bill = self.success('generate', data)
+        self.assertEqual(bill['requestKey'], data['key'])
+        self.assertEqual(bill['scope'], first_scope)
+        self.assertEqual(bill['outcome'], 'committed')
+        self.env.invalidate_all()
+        self.assertEqual(self.env['sale.order'].search_count([('sat_sale_key', '=', data['key'])]), 1)
+        self.assertEqual(self.stock(), [(10, 9), (10, 9)])
+        payment = {'key': str(uuid4()), 'orderId': bill['id'], 'amount': '50',
+                   'methodId': self.method.id}
+        self.assertEqual(self.post('payment', payment).status_code, 200)
+        self.login()
+        self.assertEqual(self.success('payment', payment)['outstanding'], 150)
+        self.env.invalidate_all()
+        self.assertEqual(self.env['account.payment'].search_count([('sat_sale_key', '=', payment['key'])]), 1)
+        self.authenticate(self.no_contacts.login, self.no_contacts.login)
+        options = self.url_open('/sat/api/sales/options').json()
+        self.assertNotEqual(options['scope'], first_scope)
+        self.csrf = options['csrf']
+        self.scope = options['scope']
+        self.assertEqual(self.post('generate', dict(data, scope=first_scope)).status_code, 403)
+        self.assertEqual(self.post('payment', dict(payment, scope=first_scope)).status_code, 403)
+        self.assertEqual(self.stock(), [(10, 9), (10, 9)])
+
+    def test_native_orm_request_metadata_protection(self):
+        self.login()
+        data = self.bill_data(1)
+        bill = self.success('generate', data)
+        payment = {'key': str(uuid4()), 'orderId': bill['id'], 'amount': '50',
+                   'methodId': self.method.id}
+        self.success('payment', payment)
+        self.env.invalidate_all()
+        order = self.env['sale.order'].browse(bill['id']).with_user(self.operator)
+        receipt = self.env['account.payment'].search([
+            ('sat_sale_key', '=', payment['key'])]).with_user(self.operator)
+        for record in (order, receipt):
+            record.check_access('write')
+            record.browse().check_access('create')
+            for field in ('sat_sale_key', 'sat_sale_hash'):
+                for value in (False, 'forged'):
+                    with self.assertRaises(AccessError), self.env.cr.savepoint():
+                        record.write({field: value})
+                    with self.assertRaises(AccessError), self.env.cr.savepoint():
+                        record.create({field: value})
+                    with self.assertRaises(AccessError), self.env.cr.savepoint():
+                        record.with_context(**{'default_' + field: value}).create({})
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                record.unlink()
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                record.write({'company_id': False})
+        self.assertEqual(order.sat_sale_key, data['key'])
+        self.assertEqual(receipt.sat_sale_key, payment['key'])
+        self.assertEqual(self.success('generate', data)['id'], bill['id'])
+        self.assertEqual(self.success('payment', payment)['outstanding'], 150)
