@@ -2,7 +2,7 @@ from psycopg2 import IntegrityError
 
 from odoo import Command, fields
 from odoo.exceptions import AccessError, UserError, ValidationError
-from odoo.tests import TransactionCase, tagged
+from odoo.tests import HttpCase, TransactionCase, tagged
 from odoo.tests.common import new_test_user
 
 
@@ -146,7 +146,7 @@ class TestUtilityPayments(TransactionCase):
         first = register(300, '2026-12-02', 'TEST-PAY-1')
         first_payment = first._create_payments()
         self.assertEqual(bill.amount_residual, 700)
-        with self.assertRaises((IntegrityError, UserError, ValidationError)), self.env.cr.savepoint():
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
             first._create_payments()
             self.env.flush_all()
         self.assertEqual(bill.amount_residual, 700)
@@ -158,3 +158,102 @@ class TestUtilityPayments(TransactionCase):
         self.assertEqual(second_payment.memo, 'TEST-CHEQUE-2')
         self.assertEqual(bill.invoice_date_due, fields.Date.to_date('2026-12-20'))
         self.assertEqual(second_payment.date, fields.Date.to_date('2026-12-03'))
+
+
+    def test_supplier_receipt_invoice_and_two_payments(self):
+        warehouse = self.env['stock.warehouse'].search([('company_id', '=', self.company.id)], limit=1)
+        material = self.env['product.product'].create({
+            'name': 'Synthetic pigment', 'type': 'consu', 'is_storable': True,
+            'sat_raw_material': True, 'purchase_ok': True, 'sale_ok': False,
+            'purchase_method': 'receive', 'company_id': self.company.id,
+            'property_account_expense_id': self.expense.id,
+        })
+        employee = self.env['hr.employee'].create({
+            'name': 'Synthetic material receiver', 'company_id': self.company.id})
+        order = self.env['purchase.order'].create({
+            'partner_id': self.supplier.id, 'currency_id': self.lkr.id,
+            'company_id': self.company.id, 'picking_type_id': warehouse.in_type_id.id,
+            'order_line': [Command.create({
+                'product_id': material.id, 'product_qty': 10,
+                'product_uom_id': material.uom_id.id, 'price_unit': 100,
+                'date_planned': fields.Datetime.now(), 'tax_ids': [Command.clear()],
+            })],
+        })
+        order.button_confirm()
+        with self.assertRaises(UserError):
+            order.action_create_invoice()
+        picking = order.picking_ids
+        picking.move_ids.quantity = 10
+        picking.move_ids.picked = True
+        picking.write({
+            'sat_delivery_note': 'TEST-PIGMENT-DELIVERY',
+            'sat_supplier_representative': 'Synthetic representative',
+            'sat_receiving_employee_id': employee.id,
+        })
+        picking.button_validate()
+        self.assertEqual(picking.state, 'done')
+        self.assertEqual(order.order_line.qty_received, 10)
+        order.action_create_invoice()
+        bill = order.invoice_ids
+        self.assertEqual(len(bill), 1)
+        bill.write({'invoice_date': '2026-12-01', 'ref': 'TEST-SUPPLIER-BILL'})
+        bill.action_post()
+        self.assertEqual(bill.amount_total, 1000)
+        with self.assertRaises(UserError):
+            order.action_create_invoice()
+        self.assertEqual(len(order.invoice_ids), 1)
+
+        payments = self.env['account.payment']
+        for amount, balance, memo in [(250, 750, 'TEST-CASH'), (300, 450, 'TEST-CHEQUE')]:
+            wizard = self.env['account.payment.register'].with_context(
+                active_model='account.move', active_ids=bill.ids).create({
+                    'journal_id': self.cash.id, 'amount': amount,
+                    'communication': memo, 'payment_difference_handling': 'open',
+                })
+            payments |= wizard._create_payments()
+            self.assertEqual(bill.amount_residual, balance)
+        self.assertEqual(bill._get_reconciled_payments(), payments)
+        self.assertEqual(bill.payment_state, 'partial')
+
+    def test_utility_company_isolation(self):
+        other = self.env['res.company'].create({'name': 'Synthetic other utility company'})
+        reader = new_test_user(self.env, login='sat_other_utility_test',
+                               groups='base.group_user,account.group_account_invoice',
+                               company_id=other.id, company_ids=[Command.set(other.ids)])
+        with self.assertRaises(AccessError):
+            self.utility.with_user(reader).with_context(allowed_company_ids=other.ids).read(['account_reference'])
+
+
+@tagged('-at_install', 'post_install')
+class TestPurchasingApi(HttpCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.warehouse = cls.env['stock.warehouse'].search([
+            ('company_id', '=', cls.env.company.id)], limit=1)
+        cls.material = cls.env['product.product'].create({
+            'name': 'Synthetic dolomite', 'type': 'consu', 'is_storable': True,
+            'purchase_ok': True, 'sale_ok': False, 'sat_raw_material': True,
+            'company_id': cls.env.company.id,
+        })
+        cls.env['stock.quant']._update_available_quantity(cls.material, cls.warehouse.lot_stock_id, 80)
+        cls.env['stock.quant']._update_reserved_quantity(cls.material, cls.warehouse.lot_stock_id, 15)
+        cls.worker = new_test_user(cls.env, login='sat_material_reader_test',
+                                   groups='base.group_user,stock.group_stock_user')
+        cls.other = new_test_user(cls.env, login='sat_material_denied_test', groups='base.group_user')
+
+    def test_material_availability_and_roles(self):
+        self.authenticate(self.worker.login, self.worker.login)
+        response = self.url_open('/sat/api/purchasing', params={'warehouse_id': self.warehouse.id})
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        row = next(r for r in data['rows'] if r['id'] == self.material.id)
+        self.assertEqual(row['onHand'], 80)
+        self.assertEqual(row['available'], 65)
+        self.assertFalse(data['canPurchase'])
+        self.assertFalse(data['canPay'])
+        self.assertEqual(self.url_open('/sat/api/purchasing', params={'warehouse_id': 2147483647}).status_code, 404)
+
+    def test_material_access_denied(self):
+        self.authenticate(self.other.login, self.other.login)
+        self.assertEqual(self.url_open('/sat/api/purchasing').status_code, 403)

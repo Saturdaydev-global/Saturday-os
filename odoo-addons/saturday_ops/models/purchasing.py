@@ -1,5 +1,5 @@
 from odoo import api, fields, models, _
-from odoo.exceptions import ValidationError
+from odoo.exceptions import UserError, ValidationError
 
 
 class ProductTemplate(models.Model):
@@ -23,6 +23,16 @@ class PurchaseOrder(models.Model):
                     and order.currency_id.name != 'LKR'):
                 raise ValidationError(_('Raw material purchases must use LKR.'))
         return super().button_confirm()
+
+    def action_create_invoice(self, attachment_ids=False):
+        orders = self.filtered(lambda order: order.order_line.product_id.filtered('sat_raw_material'))
+        if orders:
+            orders.check_access('read')
+            orders.lock_for_update(allow_referencing=True)
+            orders.invalidate_recordset(['invoice_status'])
+            if any(order.invoice_status != 'to invoice' for order in orders):
+                raise UserError(_('No received material quantities remain to be billed.'))
+        return super().action_create_invoice(attachment_ids=attachment_ids)
 
 
 class StockPicking(models.Model):
@@ -118,7 +128,7 @@ class AccountMove(models.Model):
         for bill in self.filtered(lambda m: m.move_type == 'in_invoice'):
             if (bill.invoice_line_ids.purchase_line_id.product_id.filtered('sat_raw_material')
                     and bill.currency_id.name != 'LKR'):
-                raise ValidationError(_(' Raw material bills must use LKR.').strip())
+                raise ValidationError(_('Raw material bills must use LKR.'))
         return super().action_post()
 
 
@@ -138,10 +148,13 @@ class AccountPaymentRegister(models.TransientModel):
     def _sat_vendor_payment_values(self, values, batch_result):
         if values.get('partner_type') == 'supplier' and values.get('payment_type') == 'outbound':
             line_ids = sorted(batch_result['lines'].ids)
-            values['sat_vendor_request_key'] = f"{self.id}:{','.join(map(str, line_ids))}"
+            key = f"{self.id}:{','.join(map(str, line_ids))}"
+            if self.env['account.payment'].search_count([('sat_vendor_request_key', '=', key)]):
+                raise ValidationError(_('This vendor payment request has already been recorded.'))
+            values['sat_vendor_request_key'] = key
             bills = batch_result['lines'].move_id
             is_material_bill = bills.invoice_line_ids.purchase_line_id.product_id.filtered('sat_raw_material')
-            if (bills.sat_utility_account_id or is_material_bill) and self.currency_id.name != 'LKR':
+            if (bills.sat_utility_account_id or is_material_bill) and values.get('currency_id') != self.env.ref('base.LKR').id:
                 raise ValidationError(_('Use LKR to pay utility and raw material bills.'))
         return values
 
