@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U odoo -d postgres']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  odoo:
+    image: ${SATURDAY_IMAGE:?Set approved image digest}
+    environment:
+      HOST: db
+      PORT: 5432
+      USER: odoo
+      PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+    command: [odoo, '--database=saturday', '--db-filter=^saturday$', '--no-database-list', '--proxy-mode', '--workers=0', '--max-cron-threads=1']
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - odoofiles:/var/lib/odoo
+      - ${ODOO_CONFIG_PATH:?Set absolute path to protected odoo.conf}:/etc/odoo/odoo.conf:ro
+    expose:
+      - '8069'
+    restart: unless-stopped
+volumes:
+  pgdata:
+  odoofiles:

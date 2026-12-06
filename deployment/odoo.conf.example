@@ -1,0 +1,6 @@
+[options]
+admin_passwd = REPLACE_WITH_UNIQUE_RANDOM_MASTER_PASSWORD
+addons_path = /mnt/extra-addons
+data_dir = /var/lib/odoo
+proxy_mode = True
+list_db = False

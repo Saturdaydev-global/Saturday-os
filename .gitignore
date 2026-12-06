@@ -4,3 +4,12 @@ dist/
 __pycache__/
 *.pyc
 odoo-addons/saturday_ops/static/app/*
+frontend/src-tauri/target/
+frontend/src-tauri/icons/
+frontend/src-tauri/release.generated.json
+frontend/release-output/
+browser-evidence/
+deployment/backups/
+*.key
+*.pfx
+*.pem
