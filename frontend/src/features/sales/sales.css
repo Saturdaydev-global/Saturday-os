@@ -1,0 +1,19 @@
+.sales-form,.sales-item,.sales-payment{border:0;margin:0;padding:0;min-width:0}
+.sales-customer,.sales-item-fields,.sales-payment{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:end}
+.sales-item{border-top:1px solid #e0e5e0;padding:16px 0}
+.sales-customer{padding-bottom:20px}
+.sales-total{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;border-top:1px solid #e0e5e0;margin:20px 0;padding:16px 0}
+.sales-total strong{display:block;font-size:25px}
+.sales-total .sales-state{font-size:16px}
+.sales-total span{display:block}
+.sales-primary{background:#244632;color:white;border:1px solid #244632;border-radius:5px;padding:12px 22px;font-weight:600;cursor:pointer}
+.sales-primary:disabled{opacity:.5;cursor:default}
+.sales-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.sales-actions a{text-decoration:none}
+.sales-pdf{width:100%;height:65vh;border:1px solid #e0e5e0}
+.sales-payment{padding:20px 0}
+.sales-history{margin-top:28px}
+.sales-history h2{margin-bottom:12px}
+.sales-retry{border:1px solid #cbd2cd;padding:12px;margin-bottom:18px}
+.sales-retry button{margin-right:8px}
+@media(max-width:700px){.sales-item-fields,.sales-customer,.sales-payment{grid-template-columns:repeat(2,minmax(0,1fr))}.sales-total .sales-primary{width:100%}}

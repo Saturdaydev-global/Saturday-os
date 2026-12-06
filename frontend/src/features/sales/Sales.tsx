@@ -1,0 +1,215 @@
+import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {get,type Catalog,type Attribute} from '../../api';
+import {formatQuantity} from '../../domain';
+import {mutate,MutationError,type Action,type Bill,type History,type Options,type Pending,type Variant,type Variants} from './api';
+import './sales.css';
+
+const lkr=(n:number)=>new Intl.NumberFormat('en-LK',{style:'currency',currency:'LKR'}).format(n);
+type Item={id:number; product?:Variant; quantity:string; price:string; priceEdited?:boolean};
+const empty=(id:number):Item=>({id,quantity:'1',price:''});
+
+function ProductRow({item,catalog,warehouse,editable,onChange,remove,disabled}:{
+  item:Item; catalog:Catalog; warehouse:number; editable:boolean;
+  onChange:(item:Item)=>void; remove:()=>void; disabled:boolean;
+}){
+  const [family,setFamily]=useState(0);
+  const [attributes,setAttributes]=useState<Attribute[]>([]);
+  const [filters,setFilters]=useState<Record<number,number>>({});
+  const [variants,setVariants]=useState<Variants>();
+  const [error,setError]=useState('');
+  const [ready,setReady]=useState(0);
+  useEffect(()=>{
+    setAttributes([]);setReady(0);setVariants(undefined);setError('');
+    if(!family)return;
+    const controller=new AbortController();
+    get<{attributes:Attribute[]}>(`/sat/api/attributes?template_id=${family}`,controller.signal)
+      .then(data=>{if(!controller.signal.aborted){setAttributes(data.attributes);setReady(family)}})
+      .catch(e=>{if(!controller.signal.aborted)setError(e.message)});
+    return()=>controller.abort();
+  },[family]);
+  useEffect(()=>{
+    setVariants(undefined);
+    if(!family||!warehouse||ready!==family)return;
+    const controller=new AbortController();
+    const values=Object.values(filters).filter(Boolean).join(',');
+    get<Variants>(`/sat/api/sales/products?warehouse_id=${warehouse}&template_id=${family}&values=${values}`,controller.signal)
+      .then(data=>{if(!controller.signal.aborted){setVariants(data);setError('')}})
+      .catch(e=>{if(!controller.signal.aborted)setError(e.message)});
+    return()=>controller.abort();
+  },[family,warehouse,filters,ready]);
+  function clear(){onChange({...item,product:undefined,price:'',priceEdited:false});setVariants(undefined)}
+  return <fieldset className="sales-item" disabled={disabled}>
+    <div className="sales-item-fields">
+      <label>Product<select required value={family||''} onChange={e=>{clear();setFilters({});setFamily(Number(e.target.value));setReady(0);setAttributes([])}}>
+        <option value="">Select product</option>{catalog.templates.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+      </select></label>
+      {attributes.map(a=><label key={a.id}>{a.name}<select value={filters[a.id]||0} onChange={e=>{clear();setFilters(old=>({...old,[a.id]:Number(e.target.value)}))}}>
+        <option value={0}>All</option>{a.values.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}
+      </select></label>)}
+      <label>Variant<select required value={item.product?.id||''} disabled={!variants} onChange={e=>{
+        const product=variants?.rows.find(v=>v.id===Number(e.target.value));
+        onChange({...item,product,price:product?String(product.price):'',priceEdited:false});
+      }}><option value="">Select variant</option>{variants?.rows.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
+      <label>Quantity<input required type="number" min="1" max="2147483647" step="1" value={item.quantity} onChange={e=>onChange({...item,quantity:e.target.value})}/></label>
+      <label>Unit price (LKR)<input required type="number" min="0" step="0.01" max="1000000000" readOnly={!editable} value={item.price} onChange={e=>onChange({...item,price:e.target.value,priceEdited:true})}/></label>
+      <button type="button" className="secondary" onClick={remove}>Remove</button>
+    </div>
+    {error&&<p role="alert" className="error">{error}</p>}
+    {family&&ready===family&&!variants&&!error&&<p role="status">Checking variants…</p>}
+    {variants?.more&&<p className="small">Narrow the size, colour or type to see more variants.</p>}
+    {variants&&!variants.rows.length&&<p>No matching variants.</p>}
+    {item.product&&<p className="small">Available when checked: {formatQuantity(item.product.available)} {item.product.unit}</p>}
+  </fieldset>
+}
+
+export function Sales(){
+  const [catalog,setCatalog]=useState<Catalog>();
+  const [options,setOptions]=useState<Options>();
+  const [customerLoading,setCustomerLoading]=useState(false);
+  const [warehouse,setWarehouse]=useState(0);
+  const [customerQuery,setCustomerQuery]=useState('');
+  const [customerPage,setCustomerPage]=useState(1);
+  const [customer,setCustomer]=useState(0);
+  const [newCustomer,setNewCustomer]=useState(false);
+  const [name,setName]=useState('');
+  const [items,setItems]=useState<Item[]>([empty(1)]);
+  const sequence=useRef(1);
+  const [history,setHistory]=useState<History>();
+  const [historyPage,setHistoryPage]=useState(1);
+  const [refresh,setRefresh]=useState(0);
+  const [bill,setBill]=useState<Bill>();
+  const [pending,setPending]=useState<Pending>();
+  const [busy,setBusy]=useState(false);
+  const inFlight=useRef(false);
+  const [error,setError]=useState('');
+  const [loadError,setLoadError]=useState('');
+  const [amount,setAmount]=useState('');
+  const [method,setMethod]=useState(0);
+  const [reference,setReference]=useState('');
+  useEffect(()=>{
+    const c=new AbortController();
+    get<Catalog>('/sat/api/catalog',c.signal).then(data=>{
+      if(!c.signal.aborted){setCatalog(data);setWarehouse(old=>old||data.warehouses[0]?.id||0)}
+    }).catch(e=>{if(!c.signal.aborted)setLoadError(e.message)});
+    return()=>c.abort();
+  },[refresh]);
+  useEffect(()=>{
+    const c=new AbortController();
+    setCustomerLoading(true);
+    get<Options>('/sat/api/sales/options?'+new URLSearchParams({customer:customerQuery,page:String(customerPage)}),c.signal)
+      .then(data=>{if(!c.signal.aborted){setOptions(data);setLoadError('');setCustomerLoading(false)}})
+      .catch(e=>{if(!c.signal.aborted){setLoadError(e.message);setCustomerLoading(false)}});
+    return()=>c.abort();
+  },[customerQuery,customerPage,refresh]);
+  useEffect(()=>{
+    const c=new AbortController();
+    setHistory(undefined);
+    get<History>(`/sat/api/sales/history?page=${historyPage}`,c.signal)
+      .then(data=>{if(!c.signal.aborted)setHistory(data)})
+      .catch(e=>{if(!c.signal.aborted)setLoadError(e.message)});
+    return()=>c.abort();
+  },[historyPage,refresh]);
+  function reset(){
+    setBill(undefined);setItems([empty(++sequence.current)]);setCustomer(0);setName('');
+    setNewCustomer(false);setAmount('');setMethod(0);setReference('');setError('');
+    setCustomerQuery('');setCustomerPage(1);
+  }
+  async function submit(next:Pending){
+    if(inFlight.current||!options)return;
+    inFlight.current=true;setBusy(true);setError('');setPending(next);
+    try{
+      const result=await mutate(next,options.csrf);
+      setBill(result);setPending(undefined);setAmount('');setReference('');
+      setHistoryPage(1);setRefresh(n=>n+1);
+    }catch(e){
+      setError(e instanceof Error?e.message:'No confirmed result. Retry the same request.');
+      if(e instanceof MutationError&&!e.retry)setPending(undefined);
+    }finally{inFlight.current=false;setBusy(false)}
+  }
+  function start(action:Action,data:Record<string,unknown>){
+    if(pending||inFlight.current)return;
+    if(!globalThis.crypto?.randomUUID){setError('Secure connection required for billing.');return}
+    void submit({action,payload:{...data,key:crypto.randomUUID()}});
+  }
+  function generate(event:FormEvent){
+    event.preventDefault();
+    if(!warehouse||(!newCustomer&&!customer)||items.some(i=>!i.product||!Number.isSafeInteger(Number(i.quantity))||Number(i.quantity)<=0)) {
+      setError('Select a customer and valid products and quantities.');return;
+    }
+    if(new Set(items.map(i=>i.product?.id)).size!==items.length){setError('Combine duplicate product rows.');return}
+    start('generate',{warehouseId:warehouse,customerId:newCustomer?null:customer,customerName:newCustomer?name:'',
+      items:items.map(i=>({productId:i.product?.id,quantity:Number(i.quantity),price:options?.canEditPrice&&i.priceEdited?i.price:null}))});
+  }
+  const total=items.reduce((sum,i)=>sum+(Number(i.quantity)||0)*(Number(i.price)||0),0);
+  const blocked=busy||!!pending||!options;
+  async function openOrder(id:number){
+    if(inFlight.current)return;
+    inFlight.current=true;setBusy(true);setError('');
+    try{setBill(await get<Bill>(`/sat/api/sales/order/${id}`));setAmount('');setReference('')}
+    catch(e){setError(e instanceof Error?e.message:'Could not load bill.')}
+    finally{inFlight.current=false;setBusy(false)}
+  }
+  return <>
+    <header><h1>Sales &amp; billing</h1><button className="secondary" disabled={busy} onClick={()=>{setLoadError('');setRefresh(n=>n+1);if(bill&&!pending)void openOrder(bill.id)}}>Refresh history</button></header>
+    {loadError&&<p className="error" role="alert">{loadError} Sales requires inventory, sales and invoicing access, and LKR configuration.</p>}
+    {error&&<p role="alert" className="error">{error}</p>}
+    {pending&&<section className="sales-retry" role="status"><p>{busy?'Processing…':'Result not confirmed. Retry the same request before creating another.'}</p>
+      {!busy&&<><button className="secondary" disabled={!options} onClick={()=>void submit(pending)}>Retry request</button>
+      <button className="secondary" onClick={()=>{if(confirm('Check sales history before submitting again. Discard this retry?')){setPending(undefined);setRefresh(n=>n+1)}}}>Discard retry</button></>}
+    </section>}
+    {!bill&&catalog&&options&&<form onSubmit={generate}>
+      <fieldset disabled={blocked} className="sales-form">
+        <div className="sales-customer">
+          <label>Warehouse<select required value={warehouse||''} onChange={e=>{setWarehouse(Number(e.target.value));setItems([empty(++sequence.current)])}}>
+            <option value="">Select warehouse</option>{catalog.warehouses.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
+          </select></label>
+          {!newCustomer&&<><label>Find customer<input value={customerQuery} onChange={e=>{setCustomerQuery(e.target.value);setCustomerPage(1);setCustomer(0)}}/></label>
+            <label>Customer<select required disabled={customerLoading} value={customer||''} onChange={e=>setCustomer(Number(e.target.value))}>
+              <option value="">Select customer</option>{options.customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+            </select></label></>}
+          {newCustomer&&<label>Customer name<input required maxLength={120} value={name} onChange={e=>setName(e.target.value)}/></label>}
+          <button type="button" className="secondary" onClick={()=>{setNewCustomer(v=>!v);setCustomer(0)}}>{newCustomer?'Existing customer':'New customer'}</button>
+        </div>
+        {!newCustomer&&(customerPage>1||options.moreCustomers)&&<div className="sales-actions"><button type="button" className="secondary" disabled={customerPage===1} onClick={()=>{setCustomer(0);setCustomerPage(p=>p-1)}}>Previous customers</button><button type="button" className="secondary" disabled={!options.moreCustomers} onClick={()=>{setCustomer(0);setCustomerPage(p=>p+1)}}>Next customers</button></div>}
+        {items.map(item=><ProductRow key={item.id} item={item} catalog={catalog} warehouse={warehouse}
+          editable={options.canEditPrice} disabled={blocked}
+          onChange={updated=>setItems(old=>old.map(i=>i.id===updated.id?updated:i))}
+          remove={()=>setItems(old=>old.length>1?old.filter(i=>i.id!==item.id):[empty(++sequence.current)])}/>)}
+        <button type="button" className="secondary" disabled={items.length>=100} onClick={()=>setItems(old=>[...old,empty(++sequence.current)])}>Add product</button>
+        <div className="sales-total"><div><span className="small">Estimated subtotal</span><strong>{lkr(total)}</strong><span className="small">Final total uses configured Odoo prices and taxes.</span></div>
+          <button className="sales-primary" type="submit">Generate Bill</button>
+        </div>
+      </fieldset>
+    </form>}
+    {!bill&&(!catalog||!options)&&!loadError&&<p role="status">Loading billing…</p>}
+    {bill&&<section className="sales-bill">
+      <div className="sales-actions"><h2>{bill.invoice} · {bill.customer}</h2><button disabled={blocked} className="secondary" onClick={reset}>New bill</button></div>
+      <div className="sales-total"><div><span className="small">Total</span><strong>{lkr(bill.total)}</strong></div>
+        <div><span className="small">Outstanding</span><strong>{lkr(bill.outstanding)}</strong></div>
+        <div><span className="small">Fulfillment / payment</span><strong className="sales-state">{bill.fulfillment} / {bill.paymentState.replaceAll('_',' ')}</strong></div></div>
+      <div className="sales-actions">
+        <a className="secondary" href={`/sat/api/sales/bill/${bill.id}`} target="_blank" rel="noreferrer">Open / print PDF</a>
+        <a className="secondary" href={`/sat/api/sales/bill/${bill.id}?download=1`}>Download PDF</a>
+        {bill.fulfillment==='reserved'&&<button className="secondary" disabled={blocked} onClick={()=>{if(confirm('Dispatch all reserved goods?'))start('dispatch',{orderId:bill.id})}}>Dispatch</button>}
+        {!['dispatched','cancelled'].includes(bill.fulfillment)&&bill.paymentState==='not_paid'&&<button className="secondary" disabled={blocked} onClick={()=>{if(confirm('Cancel this order and reverse the unpaid invoice?'))start('cancel',{orderId:bill.id})}}>Cancel order</button>}
+      </div>
+      <iframe key={bill.id+":"+bill.outstanding+":"+bill.paymentState} title="Posted invoice" className="sales-pdf" src={`/sat/api/sales/bill/${bill.id}`}/>
+      {bill.fulfillment!=='cancelled'&&bill.outstanding>0&&<form onSubmit={e=>{e.preventDefault();start('payment',{orderId:bill.id,amount,methodId:method,reference})}}>
+        <fieldset className="sales-payment" disabled={blocked}>
+          <label>Payment amount (LKR)<input required type="number" min="0.01" max={bill.outstanding} step="0.01" value={amount} onChange={e=>setAmount(e.target.value)}/></label>
+          <label>Payment method<select required value={method||''} onChange={e=>setMethod(Number(e.target.value))}><option value="">Select method</option>{options?.methods.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+          <label>Reference / cheque number<input maxLength={120} value={reference} onChange={e=>setReference(e.target.value)}/></label>
+          <button className="secondary" disabled={!options?.methods.length}>Record payment</button>
+          {!options?.methods.length&&<p className="small">Configure an inbound payment method and outstanding account in Management.</p>}
+        </fieldset>
+      </form>}
+    </section>}
+    <section className="sales-history"><h2>Sales history</h2>
+      {!history&&<p role="status">Loading history…</p>}
+      {history&&<><div className="table-wrap"><table><thead><tr><th>Order / bill</th><th>Customer</th><th>Total (LKR)</th><th>Outstanding</th><th>Fulfillment</th><th>Payment</th><th/></tr></thead>
+        <tbody>{history.rows.map(row=><tr key={row.id}><td>{row.number} / {row.invoice}</td><td>{row.customer}</td><td>{lkr(row.total)}</td><td>{lkr(row.outstanding)}</td><td>{row.fulfillment}</td><td>{row.paymentState.replaceAll('_',' ')}</td><td><button className="secondary" disabled={blocked} onClick={()=>void openOrder(row.id)}>Open</button></td></tr>)}
+        {!history.rows.length&&<tr><td colSpan={7}>No bills yet.</td></tr>}</tbody></table></div>
+        <div className="pagination"><button className="secondary" disabled={historyPage===1||busy} onClick={()=>setHistoryPage(p=>p-1)}>Previous</button><span>Page {historyPage}</span><button className="secondary" disabled={!history.more||busy} onClick={()=>setHistoryPage(p=>p+1)}>Next</button></div></>}
+    </section>
+  </>
+}
