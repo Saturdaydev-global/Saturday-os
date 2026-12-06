@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {get,type Catalog,type Attribute,type StockResult} from './api';
 import {stockQuery,canFulfil,formatQuantity} from './domain';
 import './style.css';
+import {Purchasing} from './features/purchasing/Purchasing';
 
 function App(){
  const [catalog,setCatalog]=useState<Catalog>(); const [warehouse,setWarehouse]=useState(0); const [template,setTemplate]=useState(0);
@@ -14,7 +15,7 @@ function App(){
  const exact=result?.count===1?result.rows[0]:undefined;const enough=exact?canFulfil(exact.available,quantity):null;
  function changeTemplate(id:number){setResult(undefined);setAttributesReady(0);setTemplate(id);setPage(1);setValues({});}
  function updateFilters(id:number,value:number){setResult(undefined);setPage(1);setValues(old=>({...old,[id]:value}));}
- return <div className="shell"><aside><div className="nav-title">Operations</div><a className="nav active" href="/sat/" aria-current="page">Stock finder</a><a className="nav" href="/odoo">Management ↗</a><div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div></aside><main><header><h1>Stock finder</h1><button className="secondary" onClick={()=>{setResult(undefined);if(!catalogLoaded)setCatalogRetry(n=>n+1);else if(attributesReady!==template)setAttributesRetry(n=>n+1);else setRefresh(n=>n+1)}}>Refresh</button></header>
+ return <div className="shell"><aside><div className="nav-title">Operations</div><a className="nav active" href="/sat/" aria-current="page">Stock finder</a><a className="nav" href="/sat/?area=purchasing">Purchasing and expenses</a><a className="nav" href="/odoo">Management ↗</a><div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div></aside><main><header><h1>Stock finder</h1><button className="secondary" onClick={()=>{setResult(undefined);if(!catalogLoaded)setCatalogRetry(n=>n+1);else if(attributesReady!==template)setAttributesRetry(n=>n+1);else setRefresh(n=>n+1)}}>Refresh</button></header>
  {error&&<div role="alert" className="error">{error} <a href="/web/login?redirect=/sat/">Sign in</a></div>}
  {!catalogLoaded&&!error&&<p role="status">Loading…</p>}
  {catalogLoaded&&(!catalog?.templates.length||!catalog?.warehouses.length)&&<p>No products or warehouses configured. Add them in Management.</p>}
@@ -26,5 +27,5 @@ function App(){
  <p className="small footnote">Stock is checked when filters change or you refresh. Checking stock does not reserve it.</p></>}
  </main></div>
 }
-createRoot(document.getElementById('root')!).render(<App/>);
+createRoot(document.getElementById('root')!).render(new URLSearchParams(location.search).get('area') === 'purchasing' ? <Purchasing/> : <App/>);
 if('serviceWorker' in navigator && location.pathname.startsWith('/sat/')) navigator.serviceWorker.register('/sat/sw.js',{scope:'/sat/'}).catch(console.warn);
