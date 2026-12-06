@@ -1,8 +1,8 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {get,type Catalog,type Attribute} from '../../api';
 import {formatQuantity} from '../../domain';
-import {mutate,MutationError,type Action,type Bill,type History,type Options,type Pending,type Variant,type Variants} from './api';
-import {clearIntent,intentStorageKey,loadIntent,saveIntent} from './intent';
+import {mutate,type Action,type Bill,type History,type Options,type Pending,type Variant,type Variants} from './api';
+import {executeIntent,intentStorageKey,loadIntent} from './intent';
 import './sales.css';
 
 const lkr=(n:number)=>new Intl.NumberFormat('en-LK',{style:'currency',currency:'LKR'}).format(n);
@@ -152,20 +152,14 @@ export function Sales(){
         if(stored&&JSON.stringify(stored)!==JSON.stringify(next)){
           setPending(stored);setError('An unresolved sales request already exists. Retry it first.');return;
         }
-        saveIntent(localStorage,requestScope,next);
-        setPending(next);
         try{
-          const result=await mutate(next,options.csrf,requestScope);
-          clearIntent(localStorage,requestScope,next);
+          const result=await executeIntent(localStorage,requestScope,next,
+            ()=>mutate(next,options.csrf,requestScope),()=>setPending(next));
           setBill(result);setPending(undefined);setAmount('');setReference('');
           setHistoryPage(1);setRefresh(n=>n+1);
         }catch(e){
+          setPending(loadIntent(localStorage,requestScope));
           setError(e instanceof Error?e.message:'No confirmed result. Retry the same request.');
-          // Only a response tied to the original attempt can confirm that no
-          // earlier unknown submission committed. Never discard a recovered intent.
-          if(!stored&&e instanceof MutationError&&e.rolledBack){
-            clearIntent(localStorage,requestScope,next);setPending(undefined);
-          }
         }
       });
     }catch{

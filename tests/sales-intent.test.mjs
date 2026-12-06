@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {loadIntent,saveIntent,clearIntent,intentStorageKey} from '../frontend/src/features/sales/intent.ts';
+import {loadIntent,saveIntent,clearIntent,intentStorageKey,executeIntent} from '../frontend/src/features/sales/intent.ts';
 import {mutate,MutationError} from '../frontend/src/features/sales/api.ts';
 
 function storage(){
@@ -16,6 +16,7 @@ for(const action of ['generate','payment']){
     const db=storage(), first=intent(action);
     let calls=0, submitted;
     t.mock.method(globalThis,'fetch',async (_url,options)=>{
+      assert.deepEqual(loadIntent(db,scope),first,'intent must be saved before POST');
       const data=JSON.parse(options.body.get('payload'));
       assert.deepEqual(data,{...first.payload,scope});
       if(++calls===1){submitted=data;throw new TypeError('lost response after commit')}
@@ -23,14 +24,12 @@ for(const action of ['generate','payment']){
       assert.equal(options.body.get('csrf_token'),'new-session');
       return Response.json({...bill,scope,requestKey:key,outcome:'committed'});
     });
-    saveIntent(db,scope,first);
-    await assert.rejects(mutate(first,'old-session',scope),/lost response/);
+    await assert.rejects(executeIntent(db,scope,first,()=>mutate(first,'old-session',scope),()=>{}),/lost response/);
     const recovered=loadIntent(db,scope);
     assert.deepEqual(recovered,first);
     assert.equal(loadIntent(db,other),undefined);
     await assert.rejects(async()=>saveIntent(db,scope,{...first,payload:{...first.payload,key:'00000000-0000-4000-8000-000000000002'}}),/unresolved/);
-    assert.equal((await mutate(recovered,'new-session',scope)).id,bill.id);
-    clearIntent(db,scope,recovered);
+    assert.equal((await executeIntent(db,scope,recovered,()=>mutate(recovered,'new-session',scope),()=>{})).id,bill.id);
     assert.equal(loadIntent(db,scope),undefined);
     assert.equal(calls,2);
   });
@@ -60,4 +59,20 @@ test('invalid or inaccessible storage fails closed',()=>{
   assert.throws(()=>loadIntent(db,scope));
   assert.throws(()=>saveIntent(db,scope,intent('generate')));
   assert.throws(()=>saveIntent({...storage(),setItem(){throw new Error('quota')}},scope,intent('generate')),/quota/);
+});
+
+test('confirmed first rollback clears the intent; rollback after lost response does not',async()=>{
+  const db=storage(), first=intent('generate');
+  const reject=async()=>{throw new MutationError('stock shortage',true)};
+  await assert.rejects(executeIntent(db,scope,first,reject,()=>{}),/shortage/);
+  assert.equal(loadIntent(db,scope),undefined);
+  await assert.rejects(executeIntent(db,scope,first,async()=>{throw Error('unknown')},()=>{}),/unknown/);
+  await assert.rejects(executeIntent(db,scope,first,reject,()=>{}),/shortage/);
+  assert.deepEqual(loadIntent(db,scope),first);
+});
+test('storage failure prevents POST',async()=>{
+  let sent=false;
+  const db={...storage(),setItem(){throw Error('quota')}};
+  await assert.rejects(executeIntent(db,scope,intent('payment'),async()=>{sent=true;return bill},()=>{}),/quota/);
+  assert.equal(sent,false);
 });

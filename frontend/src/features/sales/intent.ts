@@ -1,4 +1,4 @@
-import type {Pending} from './api';
+import {MutationError,type Bill,type Pending} from './api.ts';
 
 const prefix='sat.sales.pending.v1:';
 const actions=['generate','payment','cancel','dispatch'];
@@ -39,4 +39,24 @@ export function clearIntent(storage:Storage,scope:string,pending:Pending):void {
   }
   storage.removeItem(intentStorageKey(scope));
   if(loadIntent(storage,scope))throw new Error('Could not clear the confirmed request.');
+}
+
+export async function executeIntent(
+  storage:Storage,scope:string,pending:Pending,send:()=>Promise<Bill>,onSaved:()=>void
+):Promise<Bill> {
+  const recovered=loadIntent(storage,scope);
+  saveIntent(storage,scope,pending);
+  onSaved();
+  let result:Bill;
+  try{
+    result=await send();
+  }catch(error){
+    // A rollback of a retry does not prove the earlier unknown attempt failed.
+    if(!recovered&&error instanceof MutationError&&error.rolledBack){
+      clearIntent(storage,scope,pending);
+    }
+    throw error;
+  }
+  clearIntent(storage,scope,pending);
+  return result;
 }

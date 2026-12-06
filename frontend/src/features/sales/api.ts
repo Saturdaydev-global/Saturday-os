@@ -20,7 +20,10 @@ export type Action = 'generate'|'dispatch'|'cancel'|'payment';
 export interface Pending {action:Action; payload:Record<string,unknown>}
 
 export class MutationError extends Error {
-  constructor(message:string, readonly rolledBack:boolean) {super(message)}
+  readonly rolledBack:boolean;
+  constructor(message:string, rolledBack:boolean) {
+    super(message);this.rolledBack=rolledBack;
+  }
 }
 export async function mutate(pending:Pending, csrf:string, scope:string):Promise<Bill> {
   const response=await fetch('/sat/api/sales/'+pending.action,{
