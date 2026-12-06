@@ -190,6 +190,7 @@ class SaturdaySales(http.Controller):
         ], order='name,id', offset=offset, limit=51)
         return json_response({
             'csrf': request.csrf_token(), 'canEditPrice': env.user.has_group('sales_team.group_sale_manager'),
+            'canCreateCustomer': env['res.partner'].has_access('create'),
             'customers': [{'id': p.id, 'name': p.name} for p in partners[:50]],
             'moreCustomers': len(partners) > 50,
             'methods': [{'id': m.id, 'name': m.display_name} for m in methods()],

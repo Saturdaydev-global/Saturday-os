@@ -3,6 +3,7 @@ import type {Named} from '../../api';
 export interface Options {
   csrf: string;
   canEditPrice: boolean;
+  canCreateCustomer: boolean;
   customers: Named[];
   moreCustomers: boolean;
   methods: Named[];

@@ -168,7 +168,7 @@ export function Sales(){
               <option value="">Select customer</option>{options.customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
             </select></label></>}
           {newCustomer&&<label>Customer name<input required maxLength={120} value={name} onChange={e=>setName(e.target.value)}/></label>}
-          <button type="button" className="secondary" onClick={()=>{setNewCustomer(v=>!v);setCustomer(0)}}>{newCustomer?'Existing customer':'New customer'}</button>
+          {(options.canCreateCustomer||newCustomer)&&<button type="button" className="secondary" onClick={()=>{setNewCustomer(v=>!v);setCustomer(0)}}>{newCustomer?'Existing customer':'New customer'}</button>}
         </div>
         {!newCustomer&&(customerPage>1||options.moreCustomers)&&<div className="sales-actions"><button type="button" className="secondary" disabled={customerPage===1} onClick={()=>{setCustomer(0);setCustomerPage(p=>p-1)}}>Previous customers</button><button type="button" className="secondary" disabled={!options.moreCustomers} onClick={()=>{setCustomer(0);setCustomerPage(p=>p+1)}}>Next customers</button></div>}
         {items.map(item=><ProductRow key={item.id} item={item} catalog={catalog} warehouse={warehouse}

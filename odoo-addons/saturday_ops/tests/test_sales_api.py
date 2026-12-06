@@ -19,6 +19,9 @@ class TestSalesApi(HttpCase):
         cls.warehouse = env['stock.warehouse'].search([
             ('company_id', '=', cls.company.id)], limit=1)
         cls.operator = new_test_user(env, login='sat_sales_operator',
+            groups='base.group_user,base.group_partner_manager,stock.group_stock_user,sales_team.group_sale_salesman,account.group_account_invoice',
+            company_id=cls.company.id)
+        cls.no_contacts = new_test_user(env, login='sat_sales_no_contacts',
             groups='base.group_user,stock.group_stock_user,sales_team.group_sale_salesman,account.group_account_invoice',
             company_id=cls.company.id)
         cls.no_sales = new_test_user(env, login='sat_sales_denied',
@@ -51,6 +54,8 @@ class TestSalesApi(HttpCase):
         pricelist = env['product.pricelist'].create({
             'name': 'Synthetic LKR', 'currency_id': currency.id, 'company_id': cls.company.id,
         })
+        env['ir.config_parameter'].set_param(
+            'res.partner.property_product_pricelist_' + str(cls.company.id), pricelist.id)
         cls.partner = env['res.partner'].create({
             'name': 'Synthetic bill customer', 'company_id': cls.company.id,
             'customer_rank': 1, 'property_account_receivable_id': receivable.id,
@@ -70,6 +75,7 @@ class TestSalesApi(HttpCase):
         self.authenticate(self.operator.login, self.operator.login)
         response = self.url_open('/sat/api/sales/options')
         self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['canCreateCustomer'])
         self.csrf = response.json()['csrf']
 
     def post(self, action, data):
@@ -158,6 +164,31 @@ class TestSalesApi(HttpCase):
         invalid_qty = self.bill_data(0)
         self.assertEqual(self.post('generate', invalid_qty).status_code, 400)
         self.assertEqual(self.stock(), [(10, 10), (10, 10)])
+        self.authenticate(self.no_contacts.login, self.no_contacts.login)
+        options = self.url_open('/sat/api/sales/options').json()
+        self.assertFalse(options['canCreateCustomer'])
+        self.csrf = options['csrf']
+        self.assertEqual(self.post('generate', invalid).status_code, 403)
         self.authenticate(self.no_sales.login, self.no_sales.login)
         self.assertEqual(self.url_open('/sat/api/sales/options').status_code, 403)
         self.assertEqual(self.url_open('/sat/api/sales/history').status_code, 403)
+
+    def test_create_customer_and_reopen_history(self):
+        self.login()
+        data = self.bill_data(1)
+        data.update(customerId=None, customerName='Synthetic new customer')
+        bill = self.success('generate', data)
+        self.assertEqual(bill['customer'], data['customerName'])
+        self.assertEqual(self.success('generate', data)['id'], bill['id'])
+        self.env.invalidate_all()
+        self.assertEqual(self.env['res.partner'].search_count([
+            ('name', '=', data['customerName'])]), 1)
+        history = self.url_open('/sat/api/sales/history')
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertIn(bill['id'], [row['id'] for row in history.json()['rows']])
+        # Missing CSRF must be rejected before any new native order is created.
+        data['key'] = str(uuid4())
+        rejected = self.url_open('/sat/api/sales/generate', data={'payload': json.dumps(data)})
+        self.assertIn(rejected.status_code, (400, 403))
+        self.env.invalidate_all()
+        self.assertFalse(self.env['sale.order'].search([('sat_sale_key', '=', data['key'])]))
