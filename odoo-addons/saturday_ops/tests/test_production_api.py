@@ -47,11 +47,13 @@ class TestProductionApi(HttpCase):
         self.authenticate(user.login, user.login)
         response = self.url_open('/sat/api/production/options')
         self.assertEqual(response.status_code, 200, response.text)
+        self.current_user = user
         return response.json()['csrf']
 
     def entry(self, **changes):
         return dict({
             'requestKey': str(uuid4()), 'date': str(fields.Date.today()), 'productId': self.finished.id,
+            'companyId': self.company.id, 'userId': self.current_user.id,
             'warehouseId': self.warehouse.id, 'employeeId': self.employee.id, 'produced': 1000,
             'rejected': 25, 'damaged': 0, 'materials': {str(self.bom.bom_line_ids.id): 1010},
         }, **changes)
@@ -59,8 +61,11 @@ class TestProductionApi(HttpCase):
     def record(self, csrf, data):
         return self.url_open('/sat/api/production/record', data={'csrf_token': csrf, 'payload': json.dumps(data)})
 
-    def release(self, csrf, batch_id):
-        return self.url_open('/sat/api/production/release', data={'csrf_token': csrf, 'batch_id': str(batch_id)})
+    def release(self, csrf, batch_id, rejected=0, damaged=0):
+        return self.url_open('/sat/api/production/release', data={
+            'csrf_token': csrf, 'batch_id': str(batch_id),
+            'additional_rejected': str(rejected), 'additional_damaged': str(damaged),
+        })
 
     def available(self, product, location):
         self.env.invalidate_all()
@@ -120,5 +125,26 @@ class TestProductionApi(HttpCase):
         self.assertEqual(self.record(csrf, self.entry(produced=1.5)).status_code, 400)
         self.assertEqual(self.record(csrf, self.entry(materials={})).status_code, 400)
         self.assertEqual(self.record(csrf, self.entry(employeeId=2147483647)).status_code, 404)
+        self.assertEqual(self.record(csrf, self.entry(companyId=2147483647)).status_code, 409)
         self.authenticate(self.stock_user.login, self.stock_user.login)
         self.assertEqual(self.url_open('/sat/api/production/options').status_code, 403)
+
+    def test_additional_quality_damage_and_retry(self):
+        csrf = self.login(self.worker)
+        response = self.record(csrf, self.entry(produced=100, rejected=2, damaged=3,
+                                               materials={str(self.bom.bom_line_ids.id): 100}))
+        self.assertEqual(response.status_code, 200, response.text)
+        batch = response.json()
+        self.assertEqual(self.available(self.finished, self.hold), 95)
+        csrf = self.login(self.manager)
+        self.assertEqual(self.release(csrf, batch['id'], damaged=96).status_code, 400)
+        self.assertEqual(self.available(self.finished, self.hold), 95)
+        response = self.release(csrf, batch['id'], rejected=4, damaged=1)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['saleable'], 90)
+        self.assertEqual(response.json()['rejected'], 6)
+        self.assertEqual(response.json()['damaged'], 4)
+        self.assertEqual(self.release(csrf, batch['id'], rejected=4, damaged=1).status_code, 200)
+        self.assertEqual(self.release(csrf, batch['id']).status_code, 409)
+        self.assertEqual(self.available(self.finished, self.warehouse.lot_stock_id), 90)
+        self.assertEqual(self.available(self.finished, self.hold), 0)

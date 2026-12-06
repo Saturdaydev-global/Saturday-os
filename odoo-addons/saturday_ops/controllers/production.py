@@ -22,6 +22,8 @@ def require_production(manager=False):
 def current_record(model, record_id, label, shared=False):
     env = request.env
     companies = [False, env.company.id] if shared else [env.company.id]
+    if type(record_id) is not int and not (isinstance(record_id, str) and record_id.isascii() and record_id.isdigit()):
+        raise BadRequest(f'Invalid {label}.')
     record = env[model].search([
         ('id', '=', parse_positive(record_id, label)), ('company_id', 'in', companies)
     ], limit=1)
@@ -33,7 +35,7 @@ def current_record(model, record_id, label, shared=False):
 def quantity(value, label, integer=False, maximum=10_000_000):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise BadRequest(f'Invalid {label}.')
-    if not math.isfinite(value) or value < 0 or value > maximum or (integer and int(value) != value):
+    if value < 0 or value > maximum or not math.isfinite(value) or (integer and int(value) != value):
         raise BadRequest(f'Invalid {label}.')
     return int(value) if integer else float(value)
 
@@ -44,6 +46,8 @@ def production_setup(product_id, warehouse_id):
     warehouse = current_record('stock.warehouse', warehouse_id, 'Warehouse')
     if not product.is_storable or not product.sale_ok or product.tracking != 'none':
         raise ValidationError('Select an untracked, stockable sale product.')
+    if product.uom_id != env.ref('uom.product_uom_unit'):
+        raise ValidationError('Finished products must use the native Units stock unit (one piece per unit).')
     if warehouse.manufacture_steps != 'mrp_one_step' or not warehouse.manu_type_id:
         raise ValidationError('The simple production entry requires one-step manufacturing.')
     warehouse._sat_check_hold(warehouse.sat_production_hold_id)
@@ -83,8 +87,11 @@ def batch_data(mo):
                           for m in mo.move_raw_ids if not m.scrap_id]}
 
 
-def failure(message, status):
-    return request.make_json_response({'error': message}, status=status,
+def failure(message, status, recorded=None):
+    data = {'error': message}
+    if recorded is not None:
+        data['recorded'] = recorded
+    return request.make_json_response(data, status=status,
                                       headers=[('Cache-Control', 'no-store')])
 
 
@@ -96,6 +103,7 @@ class SaturdayProduction(http.Controller):
         employees = env['hr.employee.public'].search([('company_id', '=', env.company.id)], order='name,id')
         return json_response({'csrf': request.csrf_token(),
                               'canRelease': env.user.has_group('mrp.group_mrp_manager'),
+                              'companyId': env.company.id, 'userId': env.uid,
                               'employees': [{'id': e.id, 'name': e.name} for e in employees]})
 
     @http.route('/sat/api/production/materials', type='http', auth='user', methods=['GET'])
@@ -131,6 +139,8 @@ class SaturdayProduction(http.Controller):
         except (ValueError, TypeError, KeyError, AttributeError):
             return failure('Invalid production request.', 400)
         env = request.env
+        if data.get('companyId') != env.company.id or data.get('userId') != env.uid:
+            return failure('Sign in to the original company and user before retrying.', 409)
         orders = env['mrp.production']
         previous = orders.search([('company_id', '=', env.company.id),
                                   ('sat_production_key', '=', key)], limit=1)
@@ -145,8 +155,10 @@ class SaturdayProduction(http.Controller):
             return json_response(result)
         except AccessError:
             return failure('Manufacturing permission is required.', 403)
+        except (BadRequest, NotFound) as exc:
+            return failure(exc.description, exc.code, recorded=False)
         except (UserError, ValidationError) as exc:
-            return failure(str(exc), 400)
+            return failure(str(exc), 400, recorded=False)
         except IntegrityError as exc:
             if exc.diag.constraint_name and 'sat_request_unique' in exc.diag.constraint_name:
                 return failure('Request is already being recorded. Retry with the same request key.', 409)
@@ -163,7 +175,7 @@ class SaturdayProduction(http.Controller):
             production_date = date.fromisoformat(data.get('date', ''))
         except (ValueError, TypeError):
             raise BadRequest('Invalid production date.')
-        if production_date > fields.Date.context_today(env.user):
+        if production_date > fields.Date.context_today(env.user.with_context(tz='Asia/Colombo')):
             raise BadRequest('Production date cannot be in the future.')
         product, warehouse, bom = production_setup(data.get('productId'), data.get('warehouseId'))
         employee = current_record('hr.employee.public', data.get('employeeId'), 'Employee')
@@ -172,7 +184,7 @@ class SaturdayProduction(http.Controller):
         if not isinstance(actual, dict) or set(actual) != {str(r['id']) for r in expected}:
             raise BadRequest('Enter actual consumption for every BOM line.')
         actual = {int(k): quantity(v, 'material consumption') for k, v in actual.items()}
-        mo = env['mrp.production'].create({
+        mo = env['mrp.production']._sat_create_batch({
             'company_id': env.company.id, 'product_id': product.id, 'product_qty': produced,
             'product_uom_id': product.uom_id.id, 'bom_id': bom.id,
             'picking_type_id': warehouse.manu_type_id.id,
@@ -208,33 +220,53 @@ class SaturdayProduction(http.Controller):
         if (sum(finished.mapped('quantity')) != produced or
                 any(ml.location_dest_id != mo.location_dest_id for ml in finished.move_line_ids)):
             raise ValidationError('Finished production did not arrive in the holding location.')
+        self._scrap(mo, rejected, damaged)
+        return mo
+
+    def _scrap(self, mo, rejected, damaged):
         for loss in (rejected, damaged):
             if loss:
-                scrap = env['stock.scrap'].create({
-                    'company_id': env.company.id, 'product_id': product.id,
-                    'product_uom_id': product.uom_id.id, 'scrap_qty': loss,
+                scrap = request.env['stock.scrap'].create({
+                    'company_id': mo.company_id.id, 'product_id': mo.product_id.id,
+                    'product_uom_id': mo.product_uom_id.id, 'scrap_qty': loss,
                     'location_id': mo.location_dest_id.id, 'origin': mo.name,
                 })
                 scrap.action_validate()
                 if scrap.state != 'done':
                     raise ValidationError('Rejected or damaged stock could not be scrapped.')
-        return mo
 
     @http.route('/sat/api/production/release', type='http', auth='user', methods=['POST'], csrf=True)
-    def release(self, batch_id=None, **kwargs):
+    def release(self, batch_id=None, additional_rejected='0', additional_damaged='0', **kwargs):
         require_production(manager=True)
         mo = current_record('mrp.production', batch_id, 'Production batch')
         if not mo.sat_production_key or mo.state != 'done':
             raise NotFound('Production batch not found.')
+        try:
+            if not all(isinstance(v, str) and v.isascii() and v.isdigit() for v in (additional_rejected, additional_damaged)):
+                raise ValueError()
+            rejected, damaged = int(additional_rejected), int(additional_damaged)
+            if max(rejected, damaged) > 10_000_000:
+                raise ValueError()
+        except ValueError:
+            return failure('Enter nonnegative whole-piece quality losses.', 400)
         if mo.sat_release_at:
+            if (rejected, damaged) != (mo.sat_release_rejected, mo.sat_release_damaged):
+                return failure('Batch was already released with different quality losses. Refresh history.', 409)
             return json_response(batch_data(mo))
         try:
             with request.env.cr.savepoint():
                 warehouse = mo.sat_warehouse_id
                 warehouse._sat_check_hold(mo.location_dest_id)
                 # Write the native MO first: concurrent releases conflict on the same row.
-                mo.write({'sat_release_at': fields.Datetime.now(), 'sat_release_user_id': request.env.uid})
-                good = mo.product_qty - mo.sat_rejected - mo.sat_damaged
+                good = mo.product_qty - mo.sat_rejected - mo.sat_damaged - rejected - damaged
+                if good < 0:
+                    raise ValidationError('Additional losses cannot exceed held pieces.')
+                mo._sat_write_release({
+                    'sat_release_at': fields.Datetime.now(), 'sat_release_user_id': request.env.uid,
+                    'sat_release_rejected': rejected, 'sat_release_damaged': damaged,
+                    'sat_rejected': mo.sat_rejected + rejected, 'sat_damaged': mo.sat_damaged + damaged,
+                })
+                self._scrap(mo, rejected, damaged)
                 if good:
                     move = request.env['stock.move'].create({
                         'company_id': mo.company_id.id, 'product_id': mo.product_id.id,
@@ -250,7 +282,10 @@ class SaturdayProduction(http.Controller):
                     move._action_done(cancel_backorder=True)
                     if move.state != 'done' or move.product_uom.compare(move.quantity, good) != 0:
                         raise ValidationError('Release did not reconcile.')
-                    mo.sat_release_move_id = move
+                    if any(str(warehouse.lot_stock_id.id) not in ml.location_dest_id.parent_path.split('/')
+                           for ml in move.move_line_ids):
+                        raise ValidationError('Release must arrive in saleable stock.')
+                    mo._sat_write_release({'sat_release_move_id': move.id})
                 result = batch_data(mo)
             return json_response(result)
         except AccessError:

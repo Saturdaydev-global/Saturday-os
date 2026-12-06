@@ -1,5 +1,5 @@
 from odoo import api, fields, models
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 
 
 class StockWarehouse(models.Model):
@@ -17,8 +17,7 @@ class StockWarehouse(models.Model):
     def _sat_check_hold(self, hold):
         self.ensure_one()
         roots = self.search([('company_id', '=', self.company_id.id)]).lot_stock_id
-        if (not hold or hold.usage != 'internal' or hold.company_id != self.company_id
-               ):
+        if not hold or hold.usage != 'internal' or hold.company_id != self.company_id:
             raise ValidationError('Configure an internal production holding location outside saleable stock.')
         # Also reject ancestors of saleable locations.
         if any(str(root.id) in hold.parent_path.split('/') or
@@ -36,9 +35,33 @@ class MrpProduction(models.Model):
     sat_warehouse_id = fields.Many2one('stock.warehouse', copy=False, check_company=True)
     sat_rejected = fields.Integer(copy=False)
     sat_damaged = fields.Integer(copy=False)
+    sat_release_rejected = fields.Integer(copy=False)
+    sat_release_damaged = fields.Integer(copy=False)
     sat_release_at = fields.Datetime(copy=False)
     sat_release_user_id = fields.Many2one('res.users', copy=False)
     sat_release_move_id = fields.Many2one('stock.move', copy=False, check_company=True)
 
     _sat_request_unique = models.Constraint(
         'UNIQUE(company_id, sat_production_key)', 'Production request already recorded.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if any(any(key.startswith('sat_') for key in vals) for vals in vals_list):
+            raise AccessError('Use the production entry to record a batch.')
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if any(key.startswith('sat_') for key in vals):
+            raise AccessError('Production batch metadata cannot be edited directly.')
+        return super().write(vals)
+
+    @api.model
+    def _sat_create_batch(self, vals):
+        if not self.env.user.has_group('mrp.group_mrp_user'):
+            raise AccessError('Manufacturing permission is required.')
+        return super().create([vals])
+
+    def _sat_write_release(self, vals):
+        if not self.env.user.has_group('mrp.group_mrp_manager'):
+            raise AccessError('Manufacturing manager permission is required.')
+        return super().write(vals)

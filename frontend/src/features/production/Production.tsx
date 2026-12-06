@@ -2,7 +2,7 @@ import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {get, type Catalog, type Attribute, type Named, type StockResult} from '../../api';
 import {stockQuery} from '../../domain';
 
-interface Options {csrf:string; canRelease:boolean; employees:Named[]}
+interface Options {csrf:string; canRelease:boolean; companyId:number; userId:number; employees:Named[]}
 interface Material extends Named {unit:string; expected:number}
 interface Batch {
  id:number; name:string; date:string; product:string; employee:string; warehouse:string;
@@ -10,7 +10,7 @@ interface Batch {
  materials:{name:string; unit:string; quantity:number}[];
 }
 interface Entry {
- requestKey:string; date:string; productId:number; warehouseId:number; employeeId:number;
+ requestKey:string; companyId:number; userId:number; date:string; productId:number; warehouseId:number; employeeId:number;
  produced:number; rejected:number; damaged:number; materials:Record<string,number>;
 }
 
@@ -22,6 +22,10 @@ function readPending():Entry|undefined {
  } catch {return undefined}
 }
 
+class RequestError extends Error {
+ constructor(message:string, readonly recordedFalse:boolean){super(message)}
+}
+
 async function post<T>(path:string, csrf:string, values:Record<string,string>):Promise<T> {
  const response=await fetch('/sat/api/production/'+path,{
   method:'POST', credentials:'same-origin', cache:'no-store',
@@ -30,7 +34,7 @@ async function post<T>(path:string, csrf:string, values:Record<string,string>):P
  if(response.redirected || !response.headers.get('content-type')?.includes('application/json'))
   throw new Error('Request not confirmed. Sign in or reconnect, then retry.');
  const data=await response.json();
- if(!response.ok) throw new Error(typeof data.error==='string'?data.error:'Request not confirmed. Retry.');
+ if(!response.ok) throw new RequestError(typeof data.error==='string'?data.error:'Request not confirmed. Retry.',data.recorded===false);
  return data as T;
 }
 
@@ -53,6 +57,7 @@ export function Production(){
  const [ready,setReady]=useState(false);
  const [pending,setPending]=useState<Entry|undefined>(readPending);
  const [busy,setBusy]=useState(false);
+ const [quality,setQuality]=useState<Record<number,{rejected:string;damaged:string}>>({});
  const writing=useRef(false);
  const [error,setError]=useState('');
  const [message,setMessage]=useState('');
@@ -108,6 +113,7 @@ export function Production(){
 
  async function submit(entry:Entry){
   if(writing.current||!options)return;
+  if(entry.companyId!==options.companyId||entry.userId!==options.userId){setError('Sign in to the original company and user to retry.');return}
   writing.current=true;setBusy(true);setError('');setMessage('');
   try {
    sessionStorage.setItem(pendingKey,JSON.stringify(entry));setPending(entry);
@@ -115,7 +121,10 @@ export function Production(){
    sessionStorage.removeItem(pendingKey);setPending(undefined);
    setMessage(`Batch ${row.name} recorded. Awaiting quality release.`);
    setProduced('');setRejected('0');setDamaged('0');setPage(1);setRefresh(n=>n+1);
-  } catch(e){setError(e instanceof Error?e.message:'Production request not confirmed.')}
+  } catch(e){
+   if(e instanceof RequestError&&e.recordedFalse){sessionStorage.removeItem(pendingKey);setPending(undefined)}
+   setError(e instanceof Error?e.message:'Production request not confirmed.')
+  }
   finally{writing.current=false;setBusy(false)}
  }
  function record(e:FormEvent){
@@ -123,14 +132,15 @@ export function Production(){
   if(!ready||pending||!options||!materials.every(m=>actual[m.id]?.trim()))return;
   if(Number(rejected)+Number(damaged)>Number(produced)){setError('Losses cannot exceed production.');return}
   if(!globalThis.crypto?.randomUUID){setError('Production entry requires HTTPS or localhost.');return}
-  void submit({requestKey:crypto.randomUUID(),date,productId:product,warehouseId:warehouse,employeeId:employee,
+  void submit({requestKey:crypto.randomUUID(),companyId:options.companyId,userId:options.userId,date,productId:product,warehouseId:warehouse,employeeId:employee,
    produced:Number(produced),rejected:Number(rejected),damaged:Number(damaged),
    materials:Object.fromEntries(materials.map(m=>[String(m.id),Number(actual[m.id])]))});
  }
  async function release(id:number){
   if(writing.current||!options)return;
   writing.current=true;setBusy(true);setError('');setMessage('');
-  try{const row=await post<Batch>('release',options.csrf,{batch_id:String(id)});
+  const losses=quality[id]??{rejected:'0',damaged:'0'};
+  try{const row=await post<Batch>('release',options.csrf,{batch_id:String(id),additional_rejected:losses.rejected,additional_damaged:losses.damaged});
    setMessage(`Batch ${row.name}: ${row.saleable} saleable pieces released.`);setRefresh(n=>n+1)}
   catch(e){setError(e instanceof Error?e.message:'Release not confirmed. Retry the same batch.')}
   finally{writing.current=false;setBusy(false)}
@@ -142,7 +152,7 @@ export function Production(){
  {error&&<p className="error" role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
  {pending&&<section><p>A previous entry for {pending.produced} pieces on {pending.date} is not confirmed. Retry the same request before entering another batch.</p>
   <button className="secondary" disabled={busy||!options} onClick={()=>void submit(pending)}>Retry entry</button>
-  <p className="small">If the server rejects invalid data, confirm the batch is absent in Management before clearing this browser session's pending entry.</p></section>}
+  <p className="small">A confirmed validation rejection unlocks the form. For an unknown result, retry the original request.</p></section>}
  {!catalog||!options?<p>Production access or configuration is unavailable.</p>:<form onSubmit={record}>
   <fieldset disabled={busy||!!pending} style={{border:0,padding:0,margin:0,minWidth:0}}>
    <section className="filters">
@@ -165,7 +175,10 @@ export function Production(){
  </form>}
  <section style={{marginTop:32}}><h2>Production history</h2>
  {!history?<p role="status">Loading history…</p>:<><div className="table-wrap"><table><thead><tr><th>Batch / date</th><th>Product / warehouse</th><th>Employee</th><th>Produced</th><th>Rejected</th><th>Damaged</th><th>Released</th><th>Materials</th><th>Quality</th></tr></thead><tbody>
- {history.rows.map(r=><tr key={r.id}><td>{r.name}<br/>{r.date}</td><td>{r.product}<br/>{r.warehouse}</td><td>{r.employee}</td><td>{r.produced}</td><td>{r.rejected}</td><td>{r.damaged}</td><td>{r.saleable}</td><td>{r.materials.map((m,i)=><div key={i}>{m.name}: {m.quantity} {m.unit}</div>)}</td><td>{r.released?'Released':options?.canRelease?<button className="secondary" disabled={busy} onClick={()=>void release(r.id)}>Release quality</button>:'On hold'}</td></tr>)}
+ {history.rows.map(r=><tr key={r.id}><td>{r.name}<br/>{r.date}</td><td>{r.product}<br/>{r.warehouse}</td><td>{r.employee}</td><td>{r.produced}</td><td>{r.rejected}</td><td>{r.damaged}</td><td>{r.saleable}</td><td>{r.materials.map((m,i)=><div key={i}>{m.name}: {m.quantity} {m.unit}</div>)}</td><td>{r.released?'Released':options?.canRelease?<form onSubmit={e=>{e.preventDefault();void release(r.id)}} style={{display:'grid',gap:6}}>
+ <label className="small">Extra rejected<input aria-label={`Extra rejected for ${r.name}`} type="number" min="0" step="1" required disabled={busy} value={quality[r.id]?.rejected??'0'} onChange={e=>setQuality(old=>({...old,[r.id]:{rejected:e.target.value,damaged:old[r.id]?.damaged??'0'}}))}/></label>
+ <label className="small">Extra damaged<input aria-label={`Extra damaged for ${r.name}`} type="number" min="0" step="1" required disabled={busy} value={quality[r.id]?.damaged??'0'} onChange={e=>setQuality(old=>({...old,[r.id]:{damaged:e.target.value,rejected:old[r.id]?.rejected??'0'}}))}/></label>
+ <button className="secondary" disabled={busy} type="submit">Release quality</button></form>:'On hold'}</td></tr>)}
  {!history.rows.length&&<tr><td colSpan={9}>No production recorded.</td></tr>}</tbody></table></div>
  <div className="pagination"><button className="secondary" disabled={page===1} onClick={()=>setPage(n=>n-1)}>Previous</button><span>Page {page}</span><button className="secondary" disabled={page*50>=history.count} onClick={()=>setPage(n=>n+1)}>Next</button></div></>}
  </section></main></div>
