@@ -1,7 +1,12 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from uuid import uuid4
 
+import requests
+
 from odoo import Command, fields
+from odoo.exceptions import AccessError
 from odoo.tests import HttpCase, tagged
 from odoo.tests.common import new_test_user
 
@@ -148,3 +153,81 @@ class TestProductionApi(HttpCase):
         self.assertEqual(self.release(csrf, batch['id']).status_code, 409)
         self.assertEqual(self.available(self.finished, self.warehouse.lot_stock_id), 90)
         self.assertEqual(self.available(self.finished, self.hold), 0)
+
+    def test_concurrent_http_replays(self):
+        csrf = self.login(self.worker)
+        data = self.entry()
+        responses = self.concurrent_posts('/sat/api/production/record', {
+            'csrf_token': csrf, 'payload': json.dumps(data),
+        })
+        for response in responses:
+            self.assertIn(response.status_code, (200, 409), response.text)
+        replay = self.record(csrf, data)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        batch = replay.json()
+        for response in responses:
+            if response.status_code == 200:
+                self.assertEqual(response.json()['id'], batch['id'])
+        self.env.invalidate_all()
+        self.assertEqual(self.env['mrp.production'].search_count([
+            ('company_id', '=', self.company.id), ('sat_production_key', '=', data['requestKey']),
+        ]), 1)
+        self.assertEqual(self.available(self.finished, self.hold), 975)
+        self.assertEqual(self.available(self.raw, self.warehouse.lot_stock_id), 990)
+        csrf = self.login(self.manager)
+        responses = self.concurrent_posts('/sat/api/production/release', {
+            'csrf_token': csrf, 'batch_id': str(batch['id']),
+        })
+        for response in responses:
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()['saleable'], 975)
+        self.assertEqual(self.available(self.finished, self.hold), 0)
+        self.assertEqual(self.available(self.finished, self.warehouse.lot_stock_id), 975)
+
+    def concurrent_posts(self, path, data):
+        # HttpCase shares the registry test transaction. This covers simultaneous
+        # HTTP submissions, not races between independent committed DB transactions.
+        self.cr.flush()
+        self.cr.clear()
+        with self.allow_requests():
+            cookies = self.opener.cookies.get_dict()
+            barrier = Barrier(2)
+            url = self.base_url() + path
+
+            def send():
+                barrier.wait(timeout=10)
+                return requests.post(url, data=data, cookies=cookies, timeout=30)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [pool.submit(send) for _ in range(2)]
+                return [future.result(timeout=35) for future in futures]
+
+    def test_company_isolation_csrf_and_protected_metadata(self):
+        other = self.env['res.company'].create({'name': 'Synthetic other production company'})
+        foreign_product = self.env['product.product'].create({
+            'name': 'Synthetic foreign paving stone', 'type': 'consu', 'is_storable': True,
+            'sale_ok': True, 'company_id': other.id,
+        })
+        foreign_manager = new_test_user(
+            self.env, login='sat_mfg_foreign', groups='base.group_user,mrp.group_mrp_manager',
+            company_id=other.id, company_ids=[Command.set(other.ids)],
+        )
+        csrf = self.login(self.worker)
+        data = self.entry()
+        no_csrf = self.url_open('/sat/api/production/record', data={'payload': json.dumps(data)})
+        self.assertEqual(no_csrf.status_code, 400, no_csrf.text)
+        self.assertEqual(self.record(csrf, dict(data, productId=foreign_product.id)).status_code, 404)
+        response = self.record(csrf, data)
+        self.assertEqual(response.status_code, 200, response.text)
+        batch_id = response.json()['id']
+        self.env.invalidate_all()
+        mo = self.env['mrp.production'].browse(batch_id)
+        with self.assertRaises(AccessError):
+            mo.with_user(self.worker).write({'sat_release_at': fields.Datetime.now()})
+        with self.assertRaises(AccessError):
+            mo.with_user(self.worker).write({'sat_production_key': str(uuid4())})
+        csrf = self.login(foreign_manager)
+        self.assertEqual(self.release(csrf, batch_id).status_code, 404)
+        response = self.url_open('/sat/api/production/history')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['count'], 0)
