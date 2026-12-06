@@ -76,7 +76,7 @@ class EmployeeCorrection(models.Model):
             if record.voided:
                 raise ValidationError('This record is already voided.')
             if record.payment_match_ids:
-                raise ValidationError('Accounting-linked records require an approved native accounting reversal first.')
+                raise ValidationError('Accounting-linked entries cannot be voided here. Use the approved accounting correction procedure.')
             if kind == 'advance' and record.settlement_ids.filtered(lambda line: not line.voided):
                 raise ValidationError('Void the related deductions before correcting this advance.')
             before = (str(record.amount_cents) if kind == 'advance'
@@ -108,7 +108,7 @@ class EmployeePaymentMatch(models.Model):
     employee_id = fields.Many2one('hr.employee', required=True, readonly=True, check_company=True, ondelete='restrict')
     advance_id = fields.Many2one('sat.employee.advance', check_company=True, ondelete='restrict')
     settlement_id = fields.Many2one('sat.employee.settlement', check_company=True, ondelete='restrict')
-    payment_id = fields.Many2one('account.payment', required=True, check_company=True, ondelete='restrict')
+    payment_id = fields.Many2one('account.payment', required=True, check_company=True, ondelete='restrict', groups='account.group_account_readonly')
     _unique_payment = models.Constraint('UNIQUE(payment_id)', 'This native payment is already matched.')
     _unique_advance = models.Constraint('UNIQUE(advance_id)', 'This advance is already matched.')
     _unique_settlement = models.Constraint('UNIQUE(settlement_id)', 'This settlement is already matched.')

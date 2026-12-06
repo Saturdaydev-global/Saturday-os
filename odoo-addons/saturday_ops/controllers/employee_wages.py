@@ -1,4 +1,5 @@
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 
 from odoo import http
@@ -62,7 +63,7 @@ def settlement_row(line):
     return {'id': line.id, 'day': str(line.day), 'wageDay': str(line.wage_id.day),
             'reference': line.reference, 'paid': line.paid_cents, 'deduction': line.deduction_cents,
             'advance': line.advance_id.reference or None, 'voided': line.voided,
-            'accounting': accounting_status(line) if line.paid_cents else 'not applicable'}
+            'accounting': accounting_status(line) if line.paid_cents or line.voided else 'not applicable'}
 
 
 class SaturdayWages(http.Controller):
@@ -116,10 +117,13 @@ class SaturdayWages(http.Controller):
         totals = wages._read_group(domain, aggregates=['outstanding_cents:sum'])
         corrections = env['sat.employee.correction']
         audit_domain = list(all_dates)
+        def utc_start(local_day):
+            return datetime.combine(local_day, time.min, ZoneInfo('Asia/Colombo')).astimezone(timezone.utc).replace(tzinfo=None)
+
         if start:
-            audit_domain.append(('create_date', '>=', start + ' 00:00:00'))
+            audit_domain.append(('create_date', '>=', utc_start(date.fromisoformat(start))))
         if end:
-            audit_domain.append(('create_date', '<', str(date.fromisoformat(end) + timedelta(days=1)) + ' 00:00:00'))
+            audit_domain.append(('create_date', '<', utc_start(date.fromisoformat(end) + timedelta(days=1))))
         response.update({
             'wages': [wage_row(w) for w in wages.search(domain, limit=50, offset=offset)],
             'advances': [advance_row(a) for a in advances.search(domain, limit=50, offset=offset)],
@@ -131,7 +135,7 @@ class SaturdayWages(http.Controller):
             'settlementCount': settlements.search_count(domain),
             'correctionCount': corrections.search_count(audit_domain),
             'corrections': [{'id': c.id, 'kind': c.kind, 'reference': c.reference, 'reason': c.reason,
-                             'before': c.before, 'after': c.after, 'date': str(c.create_date),
+                             'before': c.before, 'after': c.after, 'date': c.create_date.replace(tzinfo=timezone.utc).isoformat(),
                              'target': c[c.kind + '_id'].id} for c in corrections.search(audit_domain, limit=50, offset=offset)],
         })
         return json_response(response)
@@ -164,16 +168,28 @@ class SaturdayWages(http.Controller):
         return json_response({'id': result.id})
 
     @http.route('/sat/api/employees/wages/verify', type='http', auth='user', methods=['POST'])
-    def verify(self, employee_id=None, kind=None, record_id=None, payment_id=None):
+    def verify(self, employee_id=None, kind=None, record_id=None, payment_id=None, payment_number=None):
         require_salary()
         env = request.env
+        if not env.user.has_group('account.group_account_readonly'):
+            raise Forbidden('Salary and accounting access are required.')
         try:
             with env.cr.savepoint():
                 target = target_record(env, kind, parse_positive(record_id, 'record'))
                 if target.employee_id.id != parse_positive(employee_id, 'employee'):
                     raise ValidationError('Select a record for this employee.')
-                result = env['sat.employee.payment.match']._match(
-                    kind, target.id, parse_positive(payment_id, 'native payment'))
+                if payment_id:
+                    native_id = parse_positive(payment_id, 'native payment')
+                else:
+                    if not payment_number or len(payment_number.strip()) > 100:
+                        raise ValidationError('Enter the native payment number.')
+                    payments = env['account.payment'].search([
+                        ('company_id', '=', env.company.id), ('name', '=', payment_number.strip()),
+                    ], limit=2)
+                    if len(payments) != 1:
+                        raise ValidationError('Enter an exact, unique native payment number.')
+                    native_id = payments.id
+                result = env['sat.employee.payment.match']._match(kind, target.id, native_id)
         except ValidationError as exc:
             return request.make_json_response({'error': str(exc)}, status=400, headers=[('Cache-Control', 'no-store')])
         except AccessError:
