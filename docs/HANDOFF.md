@@ -18,8 +18,12 @@ Canonical repository: https://github.com/Saturdaydev-global/Saturday-os (private
 
 ## Next executable step
 
-1. Parallel workstreams start from the coordination commit. Follow docs/PARALLEL.md. Integration lead owns main and Stock Finder, reviews PRs and runs combined checks. Branches may develop concurrently; merge sequentially against latest main.
-2. CI now uploads built frontend and generated npm lockfile as a verification artifact after checks pass. Release workstream must commit a verified lockfile, switch to npm ci, package Docker image and implement signed Windows/PWA releases; no secrets in repo.
+1. Parallel workstreams use the original coordination commit and the expanded design/frontend/QA/review contract on main. Follow docs/PARALLEL.md. Integration lead owns main and Stock Finder, reviews PRs and runs combined checks. Dedicated design, frontend and QA workstreams and independent reviewer now share this work as described in PARALLEL.md. Branches may develop concurrently; merge sequentially against latest main.
+2. CI run 47685246031 on 215b75e completed successfully; the workflow includes verified frontend and generated npm lockfile artifact upload. Artifact contents have not been separately inspected. Release workstream must commit a verified lockfile, switch to npm ci, package Docker image and implement signed Windows/PWA releases; no secrets in repo.
 3. Run a real Stock Finder browser journey and confirm native reservation/delivery/cancellation with concurrent sessions. See PRODUCT.md and ACCEPTANCE.md for release gates. Do not assume CI on newer commits passed.
 
 Do not deploy to production or migrate data without validated backups, permissions, configuration and acceptance evidence. Full offline sync and signed Windows updates are unimplemented. Do not call this a finished product.
+
+## Team update — 2026-12-07
+
+Owner requested dedicated product design/UI UX, frontend engineering, QA and independent code review. The owner's visual references are pending. Main and all five original feature branches were at 215b75e and no open PRs were returned at the coordination check. Do not reset existing work. Design, frontend and QA workstreams use separate branches; reviewer posts findings rather than writing code. The lead retains merge/release authority. No application behavior changed in this coordination update; prior acceptance gaps remain.
