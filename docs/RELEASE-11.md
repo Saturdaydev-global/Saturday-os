@@ -1,0 +1,38 @@
+# December 11 client release — task index
+
+Canonical target: December 11, 2026, Asia/Colombo. Lead directs work; owner activates agents manually. GitHub issues contain the required deliverables and evidence checklist. Do not treat an open PR or old passing CI as completion. Read actual branch/PR head and its logs.
+
+| Agent | Release issue | Branch | Existing PR | Target |
+|---|---|---|---|---|
+| 1 Production | #9 | work/production | #2 | Dec 8 |
+| 2 Sales and billing | #10 | work/sales-billing | #5 | Dec 9 |
+| 3 Purchasing and expenses | #11 | work/purchasing-expenses | #3 | Dec 9–10 |
+| 4 Employees and salaries | #12 | work/employees | #1 | Dec 10 |
+| 5 DevOps and releases | #13 | work/releases | #7 | Dec 11; CI first |
+| 6 Product designer | #14 | work/design | #19 (draft) | Design direction first |
+| 7 Frontend engineer | #15 | work/frontend | #4 | Dec 10 |
+| 8 Independent QA | #16 | work/qa | #8 | Continuous; final Dec 11 |
+| 9 Independent reviewer | #17 | Read-only, PR comments | All | Continuous |
+| Lead integration | #18 | main | Coordinated merges | Dec 11 |
+
+Known Stock Finder defect #6 belongs to Frontend + QA; lead verifies integration. All checklist issues remain open at creation; lead checks verified evidence and closes them. These are release outcomes, not a claim that existing implementations are complete.
+
+## What the client should receive
+
+A coherent role-aware interface: instant available stock by variant, native production and actual material consumption/damage/quality release, customer sales/reservations/dispatch, one-action LKR billing with printable invoice and payment history, raw material and supplier receipts/payables, four water and five electricity accounts with outstanding balances, employee attendance and approved wage/advance/payment records, practical reports and configuration. Authorized native Odoo Management is acceptable only where the owner explicitly accepts it; no invisible missing workflows. No fabricated customer data, unit prices, recipe, tax, payroll or curing rules.
+
+Same tested React UI across web, installable PWA and signed lightweight Windows distribution; CI, versioned packages, controlled Dokploy/Contabo deployment, backup/restore and approved release. Offline financial writes and independent database synchronization remain excluded until proven. See PRODUCT.md and ACCEPTANCE.md for exact requirements and verification gates.
+
+## Execution sequence
+
+Dec 7: verify current PRs, establish owner-approved visual direction, merge compatible release/QA foundation and shared UI when verified; keep native backend work moving. Dec 8–9: manufacturing, stock and purchasing/sales integration, native billing and payment integrity. Dec 10: employee/utility flows, unified visual pass and full regression. Dec 11: device acceptance, restore drill, verified release artifacts, owner authorization and launch decision. Merge sequence is decided from actual dependencies and evidence, not calendar alone.
+
+## Owner activation
+
+Copy a prompt from the lead. Existing agents retain their branch and PR. A replacement chat can use the same prompt if the old writer has stopped; otherwise use read-only review. Example: `Saturday OS — Agent 2 (Sales). Complete release issue #10; continue PR #5 on its existing branch. Read latest main AGENTS.md and docs/LEAD.md, inspect live PR head, comments, CI and handoff; implement, test, commit, report evidence.` No self-merging. For reviewer, post findings instead of editing feature code. For designer, obtain owner approval rather than inventing it.
+
+## Snapshot (Dec 7)
+
+Eight open PRs (#1–5, #7–8, #19); design handoff and draft PR record owner preferences, not final approval. Earlier branch tests show progress but latest heads and combined behavior are not yet certified. #6 is an open high-severity offline/stale-stock defect; frontend PR #4 attempts a fix. Repository API reports public, contrary to older private references; do not upload secrets/client data. Lead must confirm intended visibility. No production release asserted.
+
+Current integration evidence, unresolved blockers, and exact verification runs: [HANDOFF.md](HANDOFF.md), lead integration checkpoint. Lead updated issues #9–18 on Dec 7. Sales and QA test corrections are committed; their new runs require verification. Release CI is red. No PR merged or release gate closed at this checkpoint.

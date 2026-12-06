@@ -18,8 +18,39 @@ Canonical repository: https://github.com/Saturdaydev-global/Saturday-os (private
 
 ## Next executable step
 
-1. Parallel workstreams start from the coordination commit. Follow docs/PARALLEL.md. Integration lead owns main and Stock Finder, reviews PRs and runs combined checks. Branches may develop concurrently; merge sequentially against latest main.
-2. CI now uploads built frontend and generated npm lockfile as a verification artifact after checks pass. Release workstream must commit a verified lockfile, switch to npm ci, package Docker image and implement signed Windows/PWA releases; no secrets in repo.
+1. Parallel workstreams use the original coordination commit and the expanded design/frontend/QA/review contract on main. Follow docs/PARALLEL.md. Integration lead owns main and Stock Finder, reviews PRs and runs combined checks. Dedicated design, frontend and QA workstreams and independent reviewer now share this work as described in PARALLEL.md. Branches may develop concurrently; merge sequentially against latest main.
+2. CI run 47685246031 on 215b75e completed successfully; the workflow includes verified frontend and generated npm lockfile artifact upload. Artifact contents have not been separately inspected. Release workstream must commit a verified lockfile, switch to npm ci, package Docker image and implement signed Windows/PWA releases; no secrets in repo.
 3. Run a real Stock Finder browser journey and confirm native reservation/delivery/cancellation with concurrent sessions. See PRODUCT.md and ACCEPTANCE.md for release gates. Do not assume CI on newer commits passed.
 
 Do not deploy to production or migrate data without validated backups, permissions, configuration and acceptance evidence. Full offline sync and signed Windows updates are unimplemented. Do not call this a finished product.
+
+## Team update — 2026-12-07
+
+Owner requested dedicated product design/UI UX, frontend engineering, QA and independent code review. The owner's visual references are pending. Main and all five original feature branches were at 215b75e and no open PRs were returned at the coordination check. Do not reset existing work. Design, frontend and QA workstreams use separate branches; reviewer posts findings rather than writing code. The lead retains merge/release authority. No application behavior changed in this coordination update; prior acceptance gaps remain.
+
+## Restart procedure
+
+New chats can start with `Continue Saturday OS.` Read [RESUME.md](RESUME.md), inspect current branch/PR/CI evidence and choose unclaimed work. Existing writers may still be active; use independent review if ownership is unclear. No source or test changes in this documentation update.
+
+## Release backlog and owner-directed dispatch — Dec 7
+
+Created release issues #9–17 for the nine agents and #18 for lead integration. See RELEASE-11.md for assignments, LEAD.md for replacement main-chat instructions. Seven existing PRs preserved; no branch rewrites. Read their actual current heads, comments and logs before integration. Workstream handoffs show partial verified progress, not release acceptance. Design reference recorded but approval pending. Public visibility verified via get_repo; earlier private wording is historical, do not commit private data. No application code or test changes in this coordination commit. Next: owner activates assigned tasks, lead verifies current PRs and resolves shared integration/CI blockers.
+
+## Lead integration checkpoint — Dec 7
+
+Observed starting main 4c4f2d547036b467e251d5e11ed121ed0be79e7d, Verify run 47687360140 success. Canonical repo visibility public (do not upload private data). RezSat used for all operations. Eight open PRs after new design PR #19; no PR merged or deployment performed.
+
+| PR | Observed code head | Actions evidence | Integration blocker |
+|---|---|---|---|
+| #1 Employees | 7a1d45c | 47686609802 success | Selector/timezone fixes accepted in source; targeted regressions, independent allocations, correction/reversal and native accounting reconciliation pending. |
+| #2 Production | 0a7caaf | 47686905551 success | 1000/25/975 feature test passed; batch-specific quality isolation under same-variant shortage, metadata guard re-review and independent committed transactions pending. |
+| #3 Purchasing | 8850b88 | 47687187541 success | Payment intent does not survive new wizard, standalone LKR vendor bill guard, independent concurrency and custom transaction UI/owner acceptance. |
+| #4 Frontend | 936f8fb | 47686595300 success | Browser offline handled; server-path outage while online, bounded freshness and browser acceptance still open (#6). |
+| #5 Sales | dbbc7f4 | 47688548577 pending at inspection | Earlier 47686968708 failed two new-customer tests; lead corrected native LKR fixture fallback, production guard unchanged. Durable reload intent, ORM key protection, contention and PDF pending. |
+| #7 Releases | a989222 | 47687297261 failed | Linux browser Product locator timeout (job 146201693257); Windows gtk-sys dependency conflict via dialog/rfd (job 146201693647). Restore and signed release skipped; Cargo.lock/independent QA wiring required. |
+| #8 QA | 9c75331 | 47688551608 pending at inspection | Lead separated server-path outage from browser offline test; legacy CI does not execute new independent Playwright suite. |
+| #19 Design | 476fe8a | 47687959673 success | Documentation only; owner-approved dashboard-first direction not finalized, current product contract still Stock Finder-first. |
+
+Sales code-head correction dbbc7f44f812555de130be6e4b29ccad0b50deb1: Odoo 19 upstream product.pricelist fallback searches active unrestricted pricelists before config parameter. Set synthetic LKR fixture sequence and assert selected fallback; do not loosen currency/rollback checks. QA code-head correction 9c75331e37612817db50a41120848ca07c951708: route abort for stock endpoint with browser online, separate offline case unchanged. Local git DNS failed; no Docker/Cargo. These are committed test changes, not verified runtime fixes. Re-fetch heads after handoff-only commits. Updated existing issues #9–18 with exact blockers and next acceptance requirements, not closed. PR #7 and #8 returned non-mergeable at initial check; diagnose current base/conflicts before integrating. Draft PRs and green isolated checks are not release approval.
+
+Next executable order: DevOps #13 fix failed jobs and wire independent QA #16, then fix high-risk native production #9, sales #10 and purchasing #11 findings; frontend #15 closes #6 with QA; employees #12 resolves remaining policy/transaction tests; designer #14 finalizes owner decisions. Independent reviewer #17 and QA #16 reverify actual heads and report evidence; lead #18 integrates sequentially, reconciling shared shell, addon imports/manifest and security without overwriting work, runs combined main verification. Do not merge unreviewed or failing code, mark unrun tests passed, or deploy.

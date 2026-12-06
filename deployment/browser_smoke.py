@@ -1,5 +1,6 @@
 from pathlib import Path
 import time
+import re
 from urllib.request import urlopen
 from playwright.sync_api import sync_playwright, expect
 
@@ -27,7 +28,13 @@ with sync_playwright() as playwright:
         page.locator('input[name="password"]').fill("ci-only-browser-password")
         page.locator('button[type="submit"]').click()
         expect(page.get_by_role("heading", name="Stock finder")).to_be_visible(timeout=30000)
-        page.get_by_label("Product", exact=True).select_option(label="CI paving stone")
+        catalog = context.request.get(origin + "/sat/api/catalog")
+        assert catalog.ok and "application/json" in catalog.headers.get("content-type", ""), f"Catalogue status: {catalog.status}"
+        product = next((item for item in catalog.json()["templates"] if item["name"] == "CI paving stone"), None)
+        assert product, "Seeded product not returned by authenticated catalogue"
+        selector = page.locator("label").filter(has_text=re.compile(r"^Product")).locator("select")
+        expect(selector).to_be_visible(timeout=15000)
+        selector.select_option(str(product["id"]))
         expect(page.get_by_text("Available stock", exact=True)).to_be_visible()
         page.get_by_label("Required quantity").fill("75")
         expect(page.get_by_text("Enough stock", exact=True)).to_be_visible()

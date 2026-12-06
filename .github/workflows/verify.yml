@@ -57,6 +57,7 @@ jobs:
           docker compose run --rm odoo odoo -d saturday -i saturday_ops --without-demo=all --test-tags=/saturday_ops --workers=0 --max-cron-threads=0 --stop-after-init 2>&1 | tee odoo-tests.log
           grep -Eq '0 failed, 0 error\(s\) of [1-9][0-9]* tests' odoo-tests.log
       - name: Seed disposable browser database
+        id: seed
         run: |
           docker compose run --rm -T odoo odoo shell -d saturday --no-http < deployment/smoke_seed.py
           docker compose up -d --no-build odoo
@@ -66,7 +67,32 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Browser smoke test
         run: python deployment/browser_smoke.py
+      - name: Obtain independent QA suite if not yet merged
+        if: ${{ hashFiles('tests/e2e/test_stock.py') == '' }}
+        uses: actions/checkout@v4
+        with:
+          ref: fc5fc9e33218256b02b02c8d9fee253abf0d3a5b
+          path: .qa-source
+          persist-credentials: false
+      - name: Run independent QA browser and API tests
+        env:
+          SAT_QA_DISPOSABLE: '1'
+          SAT_QA_PASSWORD: ci-only-independent-qa-password
+          SAT_QA_FIXTURE: ${{ runner.temp }}/sat-qa-fixture.json
+        run: |
+          set -euo pipefail
+          qa_root=.
+          if [ ! -f tests/e2e/test_stock.py ]; then qa_root=.qa-source; fi
+          test -s "$qa_root/tests/qa/seed_stock.py"
+          test -s "$qa_root/tests/e2e/test_stock.py"
+          docker compose run --rm -T -e SAT_QA_DISPOSABLE -e SAT_QA_PASSWORD odoo odoo shell -d saturday --no-http < "$qa_root/tests/qa/seed_stock.py" > "$RUNNER_TEMP/sat-qa-seed.log"
+          tail -n 1 "$RUNNER_TEMP/sat-qa-seed.log" > "$SAT_QA_FIXTURE"
+          python -m json.tool "$SAT_QA_FIXTURE" >/dev/null
+          python "$qa_root/tests/e2e/test_stock.py" 2>&1 | tee independent-qa.log
+          grep -Eq '^Ran [1-9][0-9]* tests? in ' independent-qa.log
+          grep -qx 'OK' independent-qa.log
       - name: Rehearse database and filestore restore
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
         run: |
           set -euo pipefail
           export COMPOSE_FILE=compose.yaml
@@ -86,6 +112,7 @@ jobs:
             frontend/dist/
             frontend/package-lock.json
             odoo-tests.log
+            independent-qa.log
             browser-evidence/
           if-no-files-found: error
           retention-days: 7
@@ -102,7 +129,30 @@ jobs:
       - name: Clean up test database
         if: always()
         run: docker compose down -v
+  desktop-lock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate initial Rust lockfile
+        working-directory: frontend/src-tauri
+        run: |
+          if [ -f Cargo.lock ]; then
+            cargo metadata --locked --no-deps --format-version 1 >/dev/null
+          else
+            cargo generate-lockfile
+            # Temporary bootstrap: expose only public dependency metadata for connector recovery.
+            python -c 'from pathlib import Path; import base64; s=base64.b64encode(Path("Cargo.lock").read_bytes()).decode(); print("\n".join("LOCK64:"+s[i:i+3000] for i in range(0,len(s),3000)))'
+          fi
+          sha256sum Cargo.lock
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-lock
+          path: frontend/src-tauri/Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
   windows:
+    needs: desktop-lock
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
@@ -116,6 +166,10 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-lock
+          path: frontend/src-tauri
       - name: Build unsigned installer for verification
         working-directory: frontend
         env:
@@ -131,7 +185,7 @@ jobs:
             cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 | Out-Null
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          cargo tauri build --bundles nsis
+          cargo tauri build --bundles nsis -- --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git diff --exit-code -- src-tauri/Cargo.lock
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -182,7 +236,7 @@ jobs:
         run: |
           python ../deployment/configure_desktop.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo tauri build --bundles nsis --config src-tauri/release.generated.json
+          cargo tauri build --bundles nsis --config src-tauri/release.generated.json -- --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git diff --exit-code -- src-tauri/Cargo.lock
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
