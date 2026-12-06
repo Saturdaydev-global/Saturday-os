@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   checks:
     runs-on: ubuntu-latest
@@ -25,6 +30,15 @@ jobs:
         run: |
           docker compose up -d db
           docker compose run --rm odoo odoo -d saturday -i saturday_ops --without-demo=all --test-tags=/saturday_ops --workers=0 --max-cron-threads=0 --stop-after-init
+      - name: Save verified frontend and lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-frontend-${{ github.sha }}
+          path: |
+            frontend/dist/
+            frontend/package-lock.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Clean up test database
         if: always()
         run: DB_PASSWORD=ci-only-ephemeral-password docker compose down -v

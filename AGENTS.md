@@ -2,7 +2,7 @@
 
 Repository: https://github.com/Saturdaydev-global/Saturday-os. Always use the RezSat GitHub connection for repository operations.
 
-Read docs/HANDOFF.md and docs/PRODUCT.md, then inspect the current branch, open issues and real tests before editing. The repository is the source of truth, not a previous chat. Target first factory release: 2026-12-11 (Asia/Colombo).
+Read docs/HANDOFF.md, docs/PRODUCT.md and docs/ACCEPTANCE.md, then inspect the current branch, open issues and real tests before editing. The repository is the source of truth, not a previous chat. Target first factory release: 2026-12-11 (Asia/Colombo).
 
 ## Engineering rules
 - Reuse Odoo Community's native stock, manufacturing, order, accounting, purchase and HR workflows. Extend with the smallest addon/controller needed; never write to Odoo tables directly or invent a second ledger. Check upstream APIs at the pinned release before invoking them. Keep one PostgreSQL authority per deployment.
@@ -17,4 +17,4 @@ Read docs/HANDOFF.md and docs/PRODUCT.md, then inspect the current branch, open 
 Read applicable source from [RezSat/agent-skills](https://github.com/RezSat/agent-skills): skills/rezsat/engineering-delivery/SKILL.md, engineering-style/SKILL.md, frontend-engineering/SKILL.md, typescript-quality/SKILL.md, react-quality/SKILL.md, python-quality/SKILL.md. Use Layro only if a genuinely reusable component is needed; inspect its source and dependencies first. Native desktop UI migration to Rune is out of scope because Windows is a wrapper for the web UI. Don't copy skills blindly or install global tools without approval. The project rules above take precedence.
 
 ## End of every session
-Update docs/HANDOFF.md with branch/commit, actual commands/results, incomplete paths, blockers and next executable step. Keep docs short and avoid re-planning settled architecture. Never fabricate CI, tests, benchmarks or deployed behavior. Prefer a reviewable commit or PR; don't merge or deploy unverified code. Preserve user changes.
+For parallel feature branches follow docs/PARALLEL.md; update the assigned docs/handoffs/<workstream>.md instead of editing the shared handoff. The integration lead updates docs/HANDOFF.md on main. Record branch/commit, actual commands/results, incomplete paths, blockers and next executable step. Keep docs short and avoid re-planning settled architecture. Never fabricate CI, tests, benchmarks or deployed behavior. Prefer a reviewable commit or PR; don't merge or deploy unverified code. Preserve user changes.
