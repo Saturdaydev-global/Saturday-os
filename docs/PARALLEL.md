@@ -38,3 +38,7 @@ Priority: Stock Finder plus receipts/production/sales/billing, then attendance, 
 - QA owns tests/e2e/ and independent fixtures/test documentation under tests/qa/ and docs/handoffs/qa.md. Coordinate test dependencies, lockfile and workflow changes with release engineer. Feature owners retain their own domain and Odoo integration tests. QA can start on the verified Stock Finder now, then test each PR head and combined main. Use synthetic data, explicit commands, evidence and reproducible defects. Do not weaken checks or fix production code silently.
 - Reviewer reads current PR diffs, upstream APIs and test evidence, prioritizes defects by severity and posts comments tied to exact revisions. Do not approve unverified work, modify feature branches, or claim to represent a different GitHub account. Re-review fixes before lead merges.
 - No new layer of approval bureaucracy: run design, implementation, QA and review concurrently; only actual release blockers delay integration. The lead merges sequentially, after relevant tests and material findings are resolved. User's design direction is pending; do not invent approval.
+
+## Fresh chats
+
+Follow [RESUME.md](RESUME.md) for role-free task selection, safe claims and recovery. Keep workstream ownership intact. Update handoffs with the next executable action and whether a new writer can take over. Do not assume older sessions have seen these rules until they read main again.

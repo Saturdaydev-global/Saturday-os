@@ -4,6 +4,8 @@ Repository: https://github.com/Saturdaydev-global/Saturday-os. Always use the Re
 
 Read docs/HANDOFF.md, docs/PRODUCT.md and docs/ACCEPTANCE.md, then inspect the current branch, open issues and real tests before editing. The repository is the source of truth, not a previous chat. Target first factory release: 2026-12-11 (Asia/Colombo).
 
+For a new chat with no named role, follow [docs/RESUME.md](docs/RESUME.md) to select the next actionable task from live repository evidence. Do not require the owner to recover an old chat.
+
 ## Engineering rules
 - Reuse Odoo Community's native stock, manufacturing, order, accounting, purchase and HR workflows. Extend with the smallest addon/controller needed; never write to Odoo tables directly or invent a second ledger. Check upstream APIs at the pinned release before invoking them. Keep one PostgreSQL authority per deployment.
 - Use existing React/Vite code, native HTML and plain CSS for simple controls. No ornamental charts, gradients, stock images, dashboard filler, decorative badges, dead controls, verbose in-app help, multiple component libraries or unnecessary dependencies. Design for nontechnical workers, phone and desktop. LKR, Asia/Colombo, clear quantity units. English first; structure labels for Sinhala localization.

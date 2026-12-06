@@ -27,3 +27,7 @@ Do not deploy to production or migrate data without validated backups, permissio
 ## Team update — 2026-12-07
 
 Owner requested dedicated product design/UI UX, frontend engineering, QA and independent code review. The owner's visual references are pending. Main and all five original feature branches were at 215b75e and no open PRs were returned at the coordination check. Do not reset existing work. Design, frontend and QA workstreams use separate branches; reviewer posts findings rather than writing code. The lead retains merge/release authority. No application behavior changed in this coordination update; prior acceptance gaps remain.
+
+## Restart procedure
+
+New chats can start with `Continue Saturday OS.` Read [RESUME.md](RESUME.md), inspect current branch/PR/CI evidence and choose unclaimed work. Existing writers may still be active; use independent review if ownership is unclear. No source or test changes in this documentation update.
