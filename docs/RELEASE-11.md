@@ -9,7 +9,7 @@ Canonical target: December 11, 2026, Asia/Colombo. Lead directs work; owner acti
 | 3 Purchasing and expenses | #11 | work/purchasing-expenses | #3 | Dec 9–10 |
 | 4 Employees and salaries | #12 | work/employees | #1 | Dec 10 |
 | 5 DevOps and releases | #13 | work/releases | #7 | Dec 11; CI first |
-| 6 Product designer | #14 | work/design | Not yet opened at snapshot | Design direction first |
+| 6 Product designer | #14 | work/design | #19 (draft) | Design direction first |
 | 7 Frontend engineer | #15 | work/frontend | #4 | Dec 10 |
 | 8 Independent QA | #16 | work/qa | #8 | Continuous; final Dec 11 |
 | 9 Independent reviewer | #17 | Read-only, PR comments | All | Continuous |
@@ -33,4 +33,6 @@ Copy a prompt from the lead. Existing agents retain their branch and PR. A repla
 
 ## Snapshot (Dec 7)
 
-Seven open PRs (#1–5, #7–8); design handoff records inspiration, not approval. Earlier branch tests show progress but latest heads and combined behavior are not yet certified. #6 is an open high-severity offline/stale-stock defect; frontend PR #4 attempts a fix. Repository API reports public, contrary to older private references; do not upload secrets/client data. Lead must confirm intended visibility. No production release asserted.
+Eight open PRs (#1–5, #7–8, #19); design handoff and draft PR record owner preferences, not final approval. Earlier branch tests show progress but latest heads and combined behavior are not yet certified. #6 is an open high-severity offline/stale-stock defect; frontend PR #4 attempts a fix. Repository API reports public, contrary to older private references; do not upload secrets/client data. Lead must confirm intended visibility. No production release asserted.
+
+Current integration evidence, unresolved blockers, and exact verification runs: [HANDOFF.md](HANDOFF.md), lead integration checkpoint. Lead updated issues #9–18 on Dec 7. Sales and QA test corrections are committed; their new runs require verification. Release CI is red. No PR merged or release gate closed at this checkpoint.
