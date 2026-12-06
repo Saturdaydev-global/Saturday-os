@@ -1,10 +1,12 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useState,useSyncExternalStore} from 'react';
+import {AppShell} from './components/AppShell';
+import {isOnline,subscribeToConnection} from './connection';
 import {createRoot} from 'react-dom/client';
 import {get,type Catalog,type Attribute,type StockResult} from './api';
 import {stockQuery,canFulfil,formatQuantity} from './domain';
 import './style.css';
 
-function App(){
+function StockFinder(){
  const [catalog,setCatalog]=useState<Catalog>(); const [warehouse,setWarehouse]=useState(0); const [template,setTemplate]=useState(0);
  const [attributes,setAttributes]=useState<Attribute[]>([]); const [values,setValues]=useState<Record<number,number>>({}); const [result,setResult]=useState<StockResult>();
  const [quantity,setQuantity]=useState(''); const [page,setPage]=useState(1); const [error,setError]=useState(''); const [loading,setLoading]=useState(false); const [refresh,setRefresh]=useState(0); const [catalogLoaded,setCatalogLoaded]=useState(false); const [attributesReady,setAttributesReady]=useState(0); const [checkedAt,setCheckedAt]=useState(''); const [catalogRetry,setCatalogRetry]=useState(0); const [attributesRetry,setAttributesRetry]=useState(0);
@@ -14,7 +16,7 @@ function App(){
  const exact=result?.count===1?result.rows[0]:undefined;const enough=exact?canFulfil(exact.available,quantity):null;
  function changeTemplate(id:number){setResult(undefined);setAttributesReady(0);setTemplate(id);setPage(1);setValues({});}
  function updateFilters(id:number,value:number){setResult(undefined);setPage(1);setValues(old=>({...old,[id]:value}));}
- return <div className="shell"><aside><div className="nav-title">Operations</div><a className="nav active" href="/sat/" aria-current="page">Stock finder</a><a className="nav" href="/odoo">Management ↗</a><div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div></aside><main><header><h1>Stock finder</h1><button className="secondary" onClick={()=>{setResult(undefined);if(!catalogLoaded)setCatalogRetry(n=>n+1);else if(attributesReady!==template)setAttributesRetry(n=>n+1);else setRefresh(n=>n+1)}}>Refresh</button></header>
+ return <><header><h1>Stock finder</h1><button className="secondary" onClick={()=>{setResult(undefined);if(!catalogLoaded)setCatalogRetry(n=>n+1);else if(attributesReady!==template)setAttributesRetry(n=>n+1);else setRefresh(n=>n+1)}}>Refresh</button></header>
  {error&&<div role="alert" className="error">{error} <a href="/web/login?redirect=/sat/">Sign in</a></div>}
  {!catalogLoaded&&!error&&<p role="status">Loading…</p>}
  {catalogLoaded&&(!catalog?.templates.length||!catalog?.warehouses.length)&&<p>No products or warehouses configured. Add them in Management.</p>}
@@ -24,7 +26,12 @@ function App(){
  {loading&&!result&&<p role="status">Checking stock…</p>}
  {result&&<><div className="table-wrap"><table><thead><tr><th>Product</th>{attributes.map(a=><th key={a.id}>{a.name}</th>)}<th className="number">On hand</th><th className="number">Reserved</th><th className="number">Available</th></tr></thead><tbody>{result.rows.map(r=><tr key={r.id}><td>{r.sku||r.name}</td>{attributes.map(a=><td key={a.id}>{r.attributes.find(v=>v.id===a.id)?.value||'—'}</td>)}<td className="number">{formatQuantity(r.onHand)}</td><td className="number">{formatQuantity(r.reserved)}</td><td className="number available">{formatQuantity(r.available)} {r.unit}</td></tr>)}{!result.rows.length&&<tr><td colSpan={4+attributes.length}>No matching products.</td></tr>}</tbody></table></div><div className="pagination"><button className="secondary" disabled={page===1} onClick={()=>{setResult(undefined);setPage(p=>p-1)}}>Previous</button><span>Page {page}</span><button className="secondary" disabled={page*result.pageSize>=result.count} onClick={()=>{setResult(undefined);setPage(p=>p+1)}}>Next</button></div></>}
  <p className="small footnote">Stock is checked when filters change or you refresh. Checking stock does not reserve it.</p></>}
- </main></div>
+ </>
+}
+
+function App(){
+ const online=useSyncExternalStore(subscribeToConnection,isOnline);
+ return <AppShell offline={!online}>{online?<StockFinder/>:<h1>Stock finder</h1>}</AppShell>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);
 if('serviceWorker' in navigator && location.pathname.startsWith('/sat/')) navigator.serviceWorker.register('/sat/sw.js',{scope:'/sat/'}).catch(console.warn);
