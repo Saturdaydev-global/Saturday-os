@@ -68,8 +68,13 @@ foreign_template = env["product.template"].with_company(foreign).create({
     "name": "QA Foreign Product", "type": "consu", "is_storable": True,
     "sale_ok": True, "company_id": foreign.id,
 })
-foreign_warehouse = env["stock.warehouse"].search([("company_id", "=", foreign.id)], limit=1)
-assert foreign_warehouse, "Foreign company must have a warehouse"
+warehouses = env["stock.warehouse"].with_company(foreign)
+foreign_warehouse = warehouses.search([("company_id", "=", foreign.id)], limit=1)
+if not foreign_warehouse:
+    foreign_warehouse = warehouses.create({
+        "name": "QA Foreign Warehouse", "code": "QAF", "company_id": foreign.id,
+    })
+assert foreign_warehouse.company_id == foreign and foreign_warehouse.lot_stock_id
 env.cr.commit()
 print(json.dumps({
     "template": template.id, "warehouse": warehouse.id, "variant": red.id,
