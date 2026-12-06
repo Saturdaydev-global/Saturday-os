@@ -11,10 +11,11 @@
     </record>
     <record id="raw_material_list" model="ir.ui.view">
         <field name="name">saturday.raw.material.list</field>
-        <field name="model">product.template</field>
+        <field name="priority" eval="90"/>
+        <field name="model">product.product</field>
         <field name="arch" type="xml">
             <list>
-                <field name="name"/>
+                <field name="display_name" string="Material"/>
                 <field name="default_code"/>
                 <field name="uom_id"/>
                 <field name="qty_available" string="On hand"/>
@@ -24,7 +25,7 @@
     </record>
     <record id="action_raw_materials" model="ir.actions.act_window">
         <field name="name">Raw materials</field>
-        <field name="res_model">product.template</field>
+        <field name="res_model">product.product</field>
         <field name="view_mode">list,form</field>
         <field name="view_id" ref="raw_material_list"/>
         <field name="domain">[('sat_raw_material', '=', True)]</field>
@@ -44,6 +45,7 @@
         <field name="inherit_id" ref="stock.view_picking_form"/>
         <field name="arch" type="xml">
             <field name="origin" position="after">
+                <field name="company_id" invisible="1"/>
                 <field name="sat_delivery_note" invisible="picking_type_code != 'incoming'" readonly="state in ('done', 'cancel')"/>
                 <field name="sat_supplier_representative" invisible="picking_type_code != 'incoming'" readonly="state in ('done', 'cancel')"/>
                 <field name="sat_receiving_employee_id" domain="[('company_id', '=', company_id)]" options="{'no_create': True, 'no_open': True}" invisible="picking_type_code != 'incoming'" readonly="state in ('done', 'cancel')"/>
@@ -106,6 +108,7 @@
     </record>
     <record id="utility_bill_list" model="ir.ui.view">
         <field name="name">saturday.utility.bill.list</field>
+        <field name="priority" eval="90"/>
         <field name="model">account.move</field>
         <field name="arch" type="xml">
             <list create="1" delete="0">
