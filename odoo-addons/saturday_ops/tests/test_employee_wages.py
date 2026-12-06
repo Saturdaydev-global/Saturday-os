@@ -152,6 +152,11 @@ class TestEmployeeWages(HttpCase):
         self.assertEqual(report['outstanding'], 9500)
         self.assertEqual(report['advances'][0]['remaining'], 0)
         self.assertEqual(report['correctionCount'], 3)
+        self.assertEqual(report['unmatchedAdvances'], 0)
+        self.assertEqual(report['unmatchedPayments'], 0)
+        self.assertEqual(submit('record', kind='advance', day='2024-01-01', reference='ADV', advance='60').status_code, 400)
+        self.assertEqual(submit('record', kind='settlement', day='2024-01-02', reference='PAY',
+                                wage_id=wage, advance_id=advance, payment='20', deduction='50').status_code, 400)
         self.assertEqual(report['corrections'][1]['before'], '10000/0/0')
         self.assertEqual(report['corrections'][1]['after'], '9000/1/500')
         self.assertEqual(submit('record', kind='settlement', day='2024-01-03', reference='PAY-2',

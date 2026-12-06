@@ -64,6 +64,14 @@ class TestEmployeePaymentMatch(TransactionCase):
             'wage_id': wage.id, 'day': '2024-01-02', 'reference': 'PAY', 'paid_cents': 7525})
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             match._match('settlement', settlement.id, payment.id)
+        other_payment = self.env['account.payment'].create({
+            'partner_id': self.contact.id, 'partner_type': 'supplier', 'payment_type': 'outbound',
+            'journal_id': self.cash.id, 'amount': 75.25, 'date': '2024-01-02',
+        })
+        other_payment.action_post()
+        salary_evidence = match._match('settlement', settlement.id, other_payment.id)
+        self.assertEqual(salary_evidence.move_id, other_payment.move_id)
+        self.assertEqual(match._match('settlement', settlement.id, other_payment.id), salary_evidence)
         corrections = manager_env['sat.employee.correction']
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             corrections._correct('advance', advance.id, 'PREMATURE', 'Not reversed')

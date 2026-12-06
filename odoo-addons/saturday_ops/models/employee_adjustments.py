@@ -115,6 +115,7 @@ class EmployeePaymentMatch(models.Model):
     advance_id = fields.Many2one('sat.employee.advance', check_company=True, ondelete='restrict')
     settlement_id = fields.Many2one('sat.employee.settlement', check_company=True, ondelete='restrict')
     payment_id = fields.Many2one('account.payment', required=True, check_company=True, ondelete='restrict', groups='account.group_account_readonly')
+    move_id = fields.Many2one('account.move', required=True, check_company=True, ondelete='restrict', groups='account.group_account_readonly')
     _unique_payment = models.Constraint('UNIQUE(payment_id)', 'This native payment is already matched.')
     _unique_advance = models.Constraint('UNIQUE(advance_id)', 'This advance is already matched.')
     _unique_settlement = models.Constraint('UNIQUE(settlement_id)', 'This settlement is already matched.')
@@ -128,6 +129,7 @@ class EmployeePaymentMatch(models.Model):
                 or payment.payment_type != 'outbound' or payment.partner_id != record.employee_id.work_contact_id
                 or payment.date != record.day or payment.state != 'paid'
                 or not payment.move_id or payment.move_id.state != 'posted'
+                or (self and self.move_id != payment.move_id)
                 or payment.currency_id.compare_amounts(payment.amount, expected / 100) != 0
                 or self.env['account.move'].search_count([
                     ('reversed_entry_id', '=', payment.move_id.id), ('state', '=', 'posted')])):
@@ -138,9 +140,9 @@ class EmployeePaymentMatch(models.Model):
         if not self.env.user.has_group('account.group_account_readonly'):
             raise AccessError('Accounting read access is required for linked corrections.')
         payment = self.payment_id
-        original = payment.move_id
-        if not original:
-            raise ValidationError('Native payment journal entry is missing.')
+        original = self.move_id
+        if not original or payment.move_id != original:
+            raise ValidationError('Native payment journal entry has changed. Review accounting evidence.')
         if payment.state == 'canceled' and original.state == 'cancel':
             return original
         if original.state != 'posted':
@@ -176,8 +178,8 @@ class EmployeePaymentMatch(models.Model):
         ], limit=1)
         if not payment:
             raise ValidationError('Native payment not found in the current company.')
-        self._check_payment(record, payment)
         existing = record.payment_match_ids
+        (existing or self)._check_payment(record, payment)
         if existing:
             if existing.payment_id != payment:
                 raise ValidationError('This salary record already has a different native payment.')
@@ -186,7 +188,7 @@ class EmployeePaymentMatch(models.Model):
             raise ValidationError('This native payment is already matched to another salary record.')
         return super().create({
             'company_id': record.company_id.id, 'employee_id': record.employee_id.id,
-            kind + '_id': record.id, 'payment_id': payment.id,
+            kind + '_id': record.id, 'payment_id': payment.id, 'move_id': payment.move_id.id,
         })
 
     @api.model_create_multi

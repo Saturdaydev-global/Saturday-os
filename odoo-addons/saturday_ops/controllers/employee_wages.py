@@ -98,7 +98,7 @@ class SaturdayWages(http.Controller):
                     'employeesTruncated': len(employees) > 50, 'csrf': request.csrf_token(),
                     'wages': [], 'advances': [], 'settlements': [], 'outstanding': 0, 'count': 0,
                     'advanceCount': 0, 'settlementCount': 0, 'openWages': [], 'openAdvances': [],
-                    'corrections': [], 'correctionCount': 0,
+                    'corrections': [], 'correctionCount': 0, 'unmatchedAdvances': 0, 'unmatchedPayments': 0,
                     'canVerify': env.user.has_group('account.group_account_readonly')}
         if not employee_id:
             return json_response(response)
@@ -141,6 +141,8 @@ class SaturdayWages(http.Controller):
             'outstanding': (totals[0][0] or 0) if totals else 0,
             'count': wages.search_count(domain), 'advanceCount': advances.search_count(domain),
             'settlementCount': settlements.search_count(domain),
+            'unmatchedAdvances': advances.search_count(domain + [('voided', '=', False), ('payment_match_ids', '=', False)]),
+            'unmatchedPayments': settlements.search_count(domain + [('voided', '=', False), ('paid_cents', '>', 0), ('payment_match_ids', '=', False)]),
             'correctionCount': corrections.search_count(audit_domain),
             'corrections': [{'id': c.id, 'kind': c.kind, 'reference': c.reference, 'reason': c.reason,
                              'before': c.before, 'after': c.after, 'date': c.create_date.replace(tzinfo=timezone.utc).isoformat(),
@@ -244,6 +246,8 @@ class SaturdayWages(http.Controller):
                     if existing and (existing.employee_id.id, str(existing.day), existing.amount_cents) != (
                             employee, day, vals['amount_cents']):
                         raise ValidationError('Advance reference already used for different details.')
+                    if existing and existing.voided:
+                        raise ValidationError('This advance reference was voided. Use a new reference for a new entry.')
                     record = existing or model.create(vals)
                 elif kind == 'settlement':
                     model = env['sat.employee.settlement']
@@ -261,6 +265,8 @@ class SaturdayWages(http.Controller):
                         ('employee_id', '=', employee)], limit=1).id
                     if not wage:
                         raise ValidationError('Select a wage for this employee.')
+                    if wage_id and wage_day and str(env['sat.employee.wage'].browse(wage).day) != wage_day:
+                        raise ValidationError('Selected wage and entered date differ.')
                     advance_record = parse_positive(advance_id, 'advance') if advance_id else False
                     if not advance_record and advance_reference:
                         advance_record = env['sat.employee.advance'].search(company + [
@@ -268,6 +274,10 @@ class SaturdayWages(http.Controller):
                         ], limit=1).id
                         if not advance_record:
                             raise ValidationError('Advance reference not found for this employee.')
+                    if advance_id and advance_reference and not env['sat.employee.advance'].search(company + [
+                            ('id', '=', advance_record), ('employee_id', '=', employee),
+                            ('reference', '=', advance_reference.strip().upper())], limit=1):
+                        raise ValidationError('Selected advance and entered reference differ.')
                     ref = (reference or '').strip().upper()
                     vals = {'wage_id': wage, 'day': day, 'reference': ref, 'paid_cents': amount(payment),
                             'advance_id': advance_record, 'deduction_cents': amount(deduction)}
@@ -276,6 +286,8 @@ class SaturdayWages(http.Controller):
                                      existing.advance_id.id or False, existing.deduction_cents) != (
                             wage, day, vals['paid_cents'], advance_record, vals['deduction_cents']):
                         raise ValidationError('Settlement reference already used for different details.')
+                    if existing and existing.voided:
+                        raise ValidationError('This settlement reference was voided. Use a new reference for a new entry.')
                     record = existing or model.create(vals)
                 else:
                     raise BadRequest('Select a record type.')

@@ -6,7 +6,7 @@ type Advance={id:number;day:string;reference:string;amount:number;remaining:numb
 type Settlement={id:number;day:string;wageDay:string;reference:string;paid:number;deduction:number;advance:string|null;voided:boolean;accounting:string};
 type Correction={id:number;kind:Kind;reference:string;reason:string;before:string;after:string;date:string;target:number};
 type Review={mode:'correct'|'verify';kind:Kind;id:number;label:string};
-type Report={employees:Employee[];employeesTruncated:boolean;csrf:string;wages:Wage[];advances:Advance[];settlements:Settlement[];outstanding:number;count:number;advanceCount:number;settlementCount:number;openWages:Wage[];openAdvances:Advance[];corrections:Correction[];correctionCount:number;canVerify:boolean};
+type Report={employees:Employee[];employeesTruncated:boolean;csrf:string;wages:Wage[];advances:Advance[];settlements:Settlement[];outstanding:number;count:number;advanceCount:number;settlementCount:number;openWages:Wage[];openAdvances:Advance[];corrections:Correction[];correctionCount:number;unmatchedAdvances:number;unmatchedPayments:number;canVerify:boolean};
 type Kind='wage'|'advance'|'settlement';
 const money=(cents:number)=>new Intl.NumberFormat('en-LK',{style:'currency',currency:'LKR'}).format(cents/100);
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Colombo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -75,7 +75,7 @@ export function Wages(){
     {!report&&!error&&<p role="status">Loading salary records…</p>}{report?.employeesTruncated&&<p className="small">Search to find more employees.</p>}
     {!!employee&&report&&<>
       <h2>Recorded outstanding wages (selected dates): {money(report.outstanding)}</h2>
-      <p className="small">Enter approved amounts and actual payments only. Balances include unverified records; check accounting before relying on them.</p>
+      <p className="small">Balances include recorded amounts, not only reconciled accounting payments. Unmatched in selected dates: {report.unmatchedAdvances} advances, {report.unmatchedPayments} salary payments. Check linked entries marked review.</p>
       <form onSubmit={e=>void save(e)} key={kind+'-'+employee}>
         <fieldset disabled={busy} style={{border:0,padding:0,margin:0}}>
           <section className="filters">
