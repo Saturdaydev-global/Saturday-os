@@ -9,11 +9,11 @@ Canonical target: December 11, 2026, Asia/Colombo. Lead directs work; owner acti
 | 3 Purchasing and expenses | #11 | work/purchasing-expenses | #3 | Dec 9–10 |
 | 4 Employees and salaries | #12 | work/employees | #1 | Dec 10 |
 | 5 DevOps and releases | #13 | work/releases | #7 | Dec 11; CI first |
-| 6 Product designer | #14 | work/design | #19 (draft) | Design direction first |
+| 6 Product designer | #14 | work/design | #19 merged (preferences only) | Design direction first |
 | 7 Frontend engineer | #15 | work/frontend | #4 | Dec 10 |
 | 8 Independent QA | #16 | work/qa | #8 | Continuous; final Dec 11 |
 | 9 Independent reviewer | #17 | Read-only, PR comments | All | Continuous |
-| Lead integration | #18 | main | Coordinated merges | Dec 11 |
+| Lead integration | #18 | main / work/integration | #20 combined candidate | Dec 11 |
 
 Known Stock Finder defect #6 belongs to Frontend + QA; lead verifies integration. All checklist issues remain open at creation; lead checks verified evidence and closes them. These are release outcomes, not a claim that existing implementations are complete.
 
@@ -36,3 +36,7 @@ Copy a prompt from the lead. Existing agents retain their branch and PR. A repla
 Eight open PRs (#1–5, #7–8, #19); design handoff and draft PR record owner preferences, not final approval. Earlier branch tests show progress but latest heads and combined behavior are not yet certified. #6 is an open high-severity offline/stale-stock defect; frontend PR #4 attempts a fix. Repository API reports public, contrary to older private references; do not upload secrets/client data. Lead must confirm intended visibility. No production release asserted.
 
 Current integration evidence, unresolved blockers, and exact verification runs: [HANDOFF.md](HANDOFF.md), lead integration checkpoint. Lead updated issues #9–18 on Dec 7. Sales and QA test corrections are committed; their new runs require verification. Release CI is red. No PR merged or release gate closed at this checkpoint.
+
+## Integrated candidate
+
+PR #19 merged into main at 9536f26. PR #20 on work/integration combines the seven remaining workstream heads and lead integration corrections. Latest observed code revision cb50f0f; run 47693779488 pending at checkpoint. See HANDOFF.md for exact evidence. Do not merge individual feature PRs separately while the combined candidate is active. Lead owns integration corrections; QA and reviewer verify #20. No release or deployment approval.
