@@ -51,9 +51,17 @@ class TestSalesApi(HttpCase):
         })
         cls.method = journal.inbound_payment_method_line_ids[:1]
         cls.method.payment_account_id = cash
-        pricelist = env['product.pricelist'].create({
+        # Odoo 19 prefers an active unrestricted pricelist over the config fallback.
+        pricelists = env['product.pricelist']
+        first = pricelists.search([
+            ('company_id', 'in', [False, cls.company.id]),
+            ('country_group_ids', '=', False),
+        ], order='sequence,id', limit=1)
+        pricelist = pricelists.create({
             'name': 'Synthetic LKR', 'currency_id': currency.id, 'company_id': cls.company.id,
+            'sequence': first.sequence - 1 if first else 1,
         })
+        assert pricelists._get_country_pricelist_multi([])[False] == pricelist
         env['ir.config_parameter'].set_param(
             'res.partner.property_product_pricelist_' + str(cls.company.id), pricelist.id)
         cls.partner = env['res.partner'].create({
