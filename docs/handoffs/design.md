@@ -5,3 +5,9 @@
 - Current UI has Stock Finder, Management and sign-out only; stock query filters, exact available quantity, reservation distinction, timestamps, pagination and loading/error/empty behavior exist in source. Preserve these semantics. Other modules must remain driven by real workflows and permissions.
 - No approved visual specifications, Figma files or application changes in this session. No tests executed (documentation-only discovery); UI-01 remains unverified. No shared-file edits.
 - Next: obtain owner direction before establishing tokens, shell/navigation and Stock Finder/billing/production interaction specifications under docs/design/. Coordinate approved specs with work/frontend; feature engineering can continue with current styling. Open a focused PR to main when approved specs are committed.
+
+## Owner preference update — 2026-12-07
+
+- Recorded confirmed preferences and explicitly open decisions in [docs/design/direction.md](../design/direction.md), commit `d5dbca1492cc3d377c500385063105799c274892`. Latest main AGENTS, PRODUCT, HANDOFF, ACCEPTANCE, PARALLEL, LEAD and RELEASE-11 reviewed; issues #14 and #15 read; design branch previously at `b83caf315e9d49e6889648b1cc69a2fd10dafbc1`. No open design PR at check.
+- Owner prefers floating pill navigation, pill components, spacious density, muted frosted glass with brighter accents, and an operational dashboard landing. Exact accent and surfaces are undecided. Dashboard default must be reconciled with current Stock Finder-first contract by lead; preserve stock access and native verified data. Detailed design proposals are not approved yet.
+- No app changes, Figma/mockups, tests or device benchmarks in this documentation session. UI-01 remains unverified. Next: review palette and dashboard priorities with owner, finalize screen/token specs, coordinate frontend implementation via #15/PR #4. A draft design PR may track this partial direction; no merge or deployment.
