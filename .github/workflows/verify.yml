@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 35
     env:
       DB_PASSWORD: ci-only-ephemeral-password
+      COMPOSE_PROJECT_NAME: sat-ci
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,6 +34,11 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
+      - name: Check release versions
+        run: python deployment/check_versions.py
+      - name: Require committed desktop lockfile before release
+        if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
+        run: git ls-files --error-unmatch frontend/src-tauri/Cargo.lock
       - name: Measure compressed frontend
         run: python deployment/bundle_size.py
       - run: python -m compileall -q odoo-addons deployment
@@ -57,6 +63,15 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Browser smoke test
         run: python deployment/browser_smoke.py
+      - name: Rehearse database and filestore restore
+        run: |
+          set -euo pipefail
+          export COMPOSE_FILE=compose.yaml
+          bash deployment/backup.sh "$RUNNER_TEMP/sat-backup"
+          export COMPOSE_PROJECT_NAME=restore-ci
+          trap 'docker compose down -v' EXIT
+          bash deployment/restore.sh "$RUNNER_TEMP/sat-backup" --new-instance
+          docker compose run --rm -T odoo odoo shell -d saturday --no-http < deployment/restore_check.py
       - name: Sample running container resource use
         run: docker stats --no-stream
       - name: Save verification evidence
@@ -104,9 +119,19 @@ jobs:
           SAT_APP_URL: https://example.invalid/sat/
         run: |
           rustup update stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo install tauri-cli --version 2.13.0 --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo tauri icon public/icon-512.png
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Test-Path src-tauri/Cargo.lock) {
+            cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 | Out-Null
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           cargo tauri build --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff --exit-code -- src-tauri/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-test-installer
@@ -142,10 +167,19 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           rustup update stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo install tauri-cli --version 2.13.0 --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo tauri icon public/icon-512.png
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python ../deployment/configure_desktop.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo tauri build --bundles nsis --config src-tauri/release.generated.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff --exit-code -- src-tauri/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python ../deployment/update_manifest.py
       - uses: actions/upload-artifact@v4
         with:

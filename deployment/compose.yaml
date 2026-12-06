@@ -14,7 +14,7 @@ services:
       retries: 20
     restart: unless-stopped
   odoo:
-    image: ${SATURDAY_IMAGE:?Set approved image digest}
+    image: ghcr.io/saturdaydev-global/saturday-os@sha256:${SATURDAY_IMAGE_DIGEST:?Set approved image digest hex}
     environment:
       HOST: db
       PORT: 5432

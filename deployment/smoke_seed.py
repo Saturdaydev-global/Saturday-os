@@ -1,4 +1,5 @@
 # Run only against the disposable CI database via odoo shell.
+import base64
 from odoo import Command
 
 company = env.company
@@ -15,4 +16,10 @@ product = env["product.template"].create({
     "sale_ok": True, "company_id": company.id,
 })
 env["stock.quant"]._update_available_quantity(product.product_variant_id, warehouse.lot_stock_id, 75)
+attachment = env["ir.attachment"].create({
+    "name": "CI restore evidence.txt", "type": "binary",
+    "datas": base64.b64encode(b"Saturday OS restore rehearsal"),
+    "res_model": "product.template", "res_id": product.id,
+})
+assert attachment.store_fname, "Expected an actual filestore object"
 env.cr.commit()

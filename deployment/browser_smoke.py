@@ -38,8 +38,7 @@ with sync_playwright() as playwright:
         page.screenshot(path=output / f"{name}.png", full_page=True)
         manifest = page.request.get(origin + "/saturday_ops/static/app/manifest.webmanifest")
         assert manifest.ok and manifest.json()["start_url"] == "/sat/"
-        page.evaluate("navigator.serviceWorker.ready")
-        page.wait_for_function("navigator.serviceWorker.controller !== null")
+        page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=30000)
         context.set_offline(True)
         page.reload(wait_until="domcontentloaded")
         expect(page.get_by_role("heading", name="No connection")).to_be_visible()
