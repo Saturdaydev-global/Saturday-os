@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{menu::{Menu, MenuItem, Submenu}, AppHandle, WebviewUrl, WebviewWindowBuilder};
+use tauri::{menu::{Menu, MenuItem, Submenu}, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_updater::UpdaterExt;
 
