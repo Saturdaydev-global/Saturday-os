@@ -158,3 +158,24 @@ class TestEmployeeWages(HttpCase):
                                 wage_id=wage, advance_id=advance, deduction='1').status_code, 400)
         self.authenticate(self.supervisor.login, self.supervisor.login)
         self.assertEqual(self.url_open('/sat/api/employees/wages').status_code, 403)
+
+    def test_cross_company_salary_records(self):
+        foreign_company = self.env['res.company'].create({'name': 'Synthetic other salary company'})
+        foreign_env = self.env(context=dict(self.env.context, allowed_company_ids=[foreign_company.id]))
+        foreign_employee = foreign_env['hr.employee'].create({
+            'name': 'Synthetic foreign salary worker', 'company_id': foreign_company.id})
+        foreign_wage = foreign_env['sat.employee.wage'].create({
+            'employee_id': foreign_employee.id, 'day': '2024-01-01', 'base_cents': 10000})
+        self.authenticate(self.manager.login, self.manager.login)
+        report = self.url_open('/sat/api/employees/wages', params={'employee_id': self.employee.id}).json()
+        common = {'csrf_token': report['csrf'], 'employee_id': self.employee.id}
+        self.assertEqual(self.url_open('/sat/api/employees/wages', params={
+            'employee_id': foreign_employee.id}).status_code, 404)
+        self.assertEqual(self.url_open('/sat/api/employees/wages/record', data={
+            **common, 'kind': 'settlement', 'wage_id': foreign_wage.id, 'day': '2024-01-02',
+            'reference': 'FOREIGN', 'payment': '10'}).status_code, 400)
+        self.assertEqual(self.url_open('/sat/api/employees/wages/correct', data={
+            **common, 'kind': 'wage', 'record_id': foreign_wage.id, 'reference': 'FOREIGN-FIX',
+            'reason': 'Wrong company', 'base': '1'}).status_code, 400)
+        self.assertEqual(self.env['sat.employee.wage'].with_user(self.manager).search_count([
+            ('id', '=', foreign_wage.id)]), 0)
