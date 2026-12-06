@@ -4,6 +4,7 @@ import {get,type Catalog,type Attribute,type StockResult} from './api';
 import {stockQuery,canFulfil,formatQuantity} from './domain';
 import './style.css';
 import {Employees} from './features/employees/Employees';
+import {Wages} from './features/employees/Wages';
 
 function App(){
  const [catalog,setCatalog]=useState<Catalog>(); const [warehouse,setWarehouse]=useState(0); const [template,setTemplate]=useState(0);
@@ -27,5 +28,5 @@ function App(){
  <p className="small footnote">Stock is checked when filters change or you refresh. Checking stock does not reserve it.</p></>}
  </main></div>
 }
-createRoot(document.getElementById('root')!).render(location.pathname==='/sat/employees'?<Employees/>:<App/>);
+createRoot(document.getElementById('root')!).render(location.pathname==='/sat/employees/wages'?<Wages/>:location.pathname==='/sat/employees'?<Employees/>:<App/>);
 if('serviceWorker' in navigator && location.pathname.startsWith('/sat/')) navigator.serviceWorker.register('/sat/sw.js',{scope:'/sat/'}).catch(console.warn);

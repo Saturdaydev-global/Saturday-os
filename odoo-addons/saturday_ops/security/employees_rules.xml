@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="employee_wage_company_rule" model="ir.rule">
+        <field name="name">Wages: company isolation</field>
+        <field name="model_id" ref="model_sat_employee_wage"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="employee_advance_company_rule" model="ir.rule">
+        <field name="name">Advances: company isolation</field>
+        <field name="model_id" ref="model_sat_employee_advance"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="employee_settlement_company_rule" model="ir.rule">
+        <field name="name">Salary settlements: company isolation</field>
+        <field name="model_id" ref="model_sat_employee_settlement"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+</odoo>

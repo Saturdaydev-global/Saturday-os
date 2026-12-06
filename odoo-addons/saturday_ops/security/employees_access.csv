@@ -1,0 +1,4 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_sat_employee_wage_manager,Approved daily wage,model_sat_employee_wage,hr.group_hr_manager,1,1,1,0
+access_sat_employee_advance_manager,Salary advance,model_sat_employee_advance,hr.group_hr_manager,1,1,1,0
+access_sat_employee_settlement_manager,Salary settlement,model_sat_employee_settlement,hr.group_hr_manager,1,0,1,0
