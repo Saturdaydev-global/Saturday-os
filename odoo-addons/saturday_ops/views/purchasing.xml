@@ -106,6 +106,36 @@
             </xpath>
         </field>
     </record>
+    <record id="vendor_payment_intent_form" model="ir.ui.view">
+        <field name="name">saturday.vendor.payment.intent.form</field>
+        <field name="model">account.payment.register</field>
+        <field name="inherit_id" ref="account.view_account_payment_register_form"/>
+        <field name="arch" type="xml">
+            <field name="communication" position="after">
+                <field name="sat_vendor_intent_ref" invisible="partner_type != 'supplier' or payment_type != 'outbound'" required="partner_type == 'supplier' and payment_type == 'outbound'" placeholder="e.g. CASH-001"/>
+            </field>
+        </field>
+    </record>
+    <record id="vendor_payment_reference_form" model="ir.ui.view">
+        <field name="name">saturday.vendor.payment.reference.form</field>
+        <field name="model">account.payment</field>
+        <field name="inherit_id" ref="account.view_account_payment_form"/>
+        <field name="arch" type="xml">
+            <field name="memo" position="after">
+                <field name="sat_vendor_intent_ref" readonly="1" invisible="not sat_vendor_intent_ref"/>
+            </field>
+        </field>
+    </record>
+    <record id="vendor_payment_reference_search" model="ir.ui.view">
+        <field name="name">saturday.vendor.payment.reference.search</field>
+        <field name="model">account.payment</field>
+        <field name="inherit_id" ref="account.view_account_payment_search"/>
+        <field name="arch" type="xml">
+            <xpath expr="//search" position="inside">
+                <field name="sat_vendor_intent_ref"/>
+            </xpath>
+        </field>
+    </record>
     <record id="utility_bill_list" model="ir.ui.view">
         <field name="name">saturday.utility.bill.list</field>
         <field name="priority" eval="90"/>

@@ -1,5 +1,10 @@
+from hashlib import sha256
+import json
+import math
+import re
+
 from odoo import api, fields, models, _
-from odoo.exceptions import UserError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 
 
 class ProductTemplate(models.Model):
@@ -124,44 +129,165 @@ class AccountMove(models.Model):
                     or bill.partner_id != account.partner_id or bill.currency_id.name != 'LKR'):
                 raise ValidationError(_('Use an LKR vendor bill for the selected utility supplier and company.'))
 
-    def action_post(self):
+    def _sat_requires_lkr(self):
+        self.ensure_one()
+        products = self.invoice_line_ids.product_id | self.invoice_line_ids.purchase_line_id.product_id
+        return bool(self.sat_utility_account_id or products.filtered('sat_raw_material'))
+
+    def _post(self, soft=True):
         for bill in self.filtered(lambda m: m.move_type == 'in_invoice'):
-            if (bill.invoice_line_ids.purchase_line_id.product_id.filtered('sat_raw_material')
-                    and bill.currency_id.name != 'LKR'):
-                raise ValidationError(_('Raw material bills must use LKR.'))
-        return super().action_post()
+            if bill._sat_requires_lkr() and bill.currency_id != self.env.ref('base.LKR'):
+                raise ValidationError(_('Utility and raw material bills must use LKR.'))
+        return super()._post(soft=soft)
+
+
+_VENDOR_INTENT_FIELDS = {'sat_vendor_request_key', 'sat_vendor_intent_ref', 'sat_vendor_intent_hash'}
 
 
 class AccountPayment(models.Model):
     _inherit = 'account.payment'
 
     sat_vendor_request_key = fields.Char(copy=False, readonly=True)
+    sat_vendor_intent_ref = fields.Char(string='Payment voucher reference', copy=False, readonly=True)
+    sat_vendor_intent_hash = fields.Char(copy=False, readonly=True)
 
     _sat_vendor_request_unique = models.Constraint(
         'UNIQUE(sat_vendor_request_key)',
         'This vendor payment request has already been recorded.')
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        if any(_VENDOR_INTENT_FIELDS.intersection(vals) for vals in vals_list) or any(
+                'default_' + name in self.env.context for name in _VENDOR_INTENT_FIELDS):
+            raise AccessError(_('Register the vendor payment from its bill.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if _VENDOR_INTENT_FIELDS.intersection(vals):
+            raise AccessError(_('Payment intent metadata cannot be edited.'))
+        return super().write(vals)
+
+    @api.ondelete(at_uninstall=False)
+    def _sat_preserve_vendor_intent(self):
+        if self.filtered('sat_vendor_intent_hash'):
+            raise UserError(_('Cancel or reverse a registered payment instead of deleting its reference.'))
+
+    def _sat_bind_vendor_intent(self, key, reference, fingerprint):
+        self.ensure_one()
+        if self.sat_vendor_request_key or self.partner_type != 'supplier' or self.payment_type != 'outbound':
+            raise ValidationError(_('Cannot bind this payment intent.'))
+        return super().write({
+            'sat_vendor_request_key': key,
+            'sat_vendor_intent_ref': reference,
+            'sat_vendor_intent_hash': fingerprint,
+        })
+
 
 class AccountPaymentRegister(models.TransientModel):
     _inherit = 'account.payment.register'
 
-    def _sat_vendor_payment_values(self, values, batch_result):
-        if values.get('partner_type') == 'supplier' and values.get('payment_type') == 'outbound':
-            line_ids = sorted(batch_result['lines'].ids)
-            key = f"{self.id}:{','.join(map(str, line_ids))}"
-            if self.env['account.payment'].search_count([('sat_vendor_request_key', '=', key)]):
-                raise ValidationError(_('This vendor payment request has already been recorded.'))
-            values['sat_vendor_request_key'] = key
-            bills = batch_result['lines'].move_id
-            is_material_bill = bills.invoice_line_ids.purchase_line_id.product_id.filtered('sat_raw_material')
-            if (bills.sat_utility_account_id or is_material_bill) and values.get('currency_id') != self.env.ref('base.LKR').id:
-                raise ValidationError(_('Use LKR to pay utility and raw material bills.'))
-        return values
+    sat_vendor_intent_ref = fields.Char(
+        string='Payment voucher reference', copy=False,
+        help='Use a unique cash voucher, bank transfer or cheque reference. Write it down before submitting. '
+             'If the result is uncertain, reopen the bill and reuse exactly the same reference and payment details.')
 
-    def _create_payment_vals_from_wizard(self, batch_result):
-        return self._sat_vendor_payment_values(
-            super()._create_payment_vals_from_wizard(batch_result), batch_result)
+    def _sat_vendor_bills(self):
+        self.ensure_one()
+        if self.partner_type != 'supplier' or self.payment_type != 'outbound':
+            return self.env['account.move']
+        return self.line_ids.move_id.filtered(lambda m: m.move_type == 'in_invoice')
 
-    def _create_payment_vals_from_batch(self, batch_result):
-        return self._sat_vendor_payment_values(
-            super()._create_payment_vals_from_batch(batch_result), batch_result)
+    def _sat_vendor_intent(self, bill):
+        self.ensure_one()
+        reference = (self.sat_vendor_intent_ref or '').strip().upper()
+        if not re.fullmatch(r'[A-Z0-9][A-Z0-9./_-]{0,79}', reference):
+            raise ValidationError(_('Enter a unique payment voucher reference (1–80 letters, digits, dots, slashes, underscores or hyphens).'))
+        if not self.currency_id or not math.isfinite(self.amount) or self.currency_id.compare_amounts(self.amount, 0) <= 0:
+            raise ValidationError(_('Enter a positive payment amount.'))
+        if not self.payment_date or not self.journal_id or not self.payment_method_line_id:
+            raise ValidationError(_('Select the payment date, journal and method.'))
+        payload = {
+            'company': bill.company_id.id,
+            'bill': bill.id,
+            'partner': self.partner_id.id,
+            'amount': self.currency_id.round(self.amount),
+            'currency': self.currency_id.id,
+            'date': str(self.payment_date),
+            'journal': self.journal_id.id,
+            'method': self.payment_method_line_id.id,
+            'bank': self.partner_bank_id.id or 0,
+            'memo': self.communication or '',
+        }
+        fingerprint = sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        return f'v2:{bill.company_id.id}:{reference}', reference, fingerprint
+
+    def _sat_validate_vendor_scope(self, bills):
+        self.check_access('write')
+        self.line_ids.check_access('read')
+        bills.check_access('write')
+        if not self.env.user.has_group('account.group_account_invoice'):
+            raise AccessError(_('Invoicing access is required.'))
+        if (len(bills) != 1 or self.line_ids.move_id != bills
+                or bills.company_id != self.env.company or self.company_id != bills.company_id
+                or not self.can_edit_wizard or not self.partner_id
+                or self.partner_id.commercial_partner_id != bills.commercial_partner_id):
+            raise ValidationError(_('Register one vendor bill at a time in the current company.'))
+        if bills.state != 'posted':
+            raise ValidationError(_('Register payment on a posted vendor bill.'))
+        if bills._sat_requires_lkr() and (
+                bills.currency_id != self.env.ref('base.LKR') or self.currency_id != self.env.ref('base.LKR')):
+            raise ValidationError(_('Use LKR to pay utility and raw material bills.'))
+
+    def _create_payments(self):
+        self.ensure_one()
+        bills = self._sat_vendor_bills()
+        if not bills:
+            return super()._create_payments()
+        self._sat_validate_vendor_scope(bills)
+        key, reference, fingerprint = self._sat_vendor_intent(bills)
+
+        # Serialize native bill reconciliation and the residual check.
+        bills.lock_for_update(allow_referencing=True)
+        bills.invalidate_recordset(['amount_residual', 'state', 'payment_state'])
+        self._sat_validate_vendor_scope(bills)
+        existing = self.env['account.payment'].search([('sat_vendor_request_key', '=', key)], limit=1)
+        if existing:
+            existing.check_access('read')
+            if existing.sat_vendor_intent_hash != fingerprint:
+                raise ValidationError(_('This payment voucher reference belongs to different payment details.'))
+            if existing.state not in ('paid', 'in_process'):
+                raise ValidationError(_('This reference belongs to a canceled, rejected or unposted payment. Review it in Payments.'))
+            return existing
+
+        if bills.payment_state == 'blocked':
+            raise ValidationError(_('This bill is blocked for payment.'))
+        if self.currency_id != bills.currency_id:
+            raise ValidationError(_('Use the bill currency for this payment.'))
+        if self.currency_id.compare_amounts(self.amount, bills.amount_residual) > 0:
+            raise ValidationError(_('Payment exceeds the outstanding bill balance.'))
+        if (self.payment_difference_handling == 'reconcile'
+                and self.currency_id.compare_amounts(self.amount, bills.amount_residual) != 0):
+            raise ValidationError(_('Keep the unpaid balance open. Write-offs require a separate approved accounting correction.'))
+        if not self.payment_method_line_id.payment_account_id:
+            raise ValidationError(_('Configure the native payment method outstanding account before recording payment.'))
+        return super()._create_payments()
+
+    def _init_payments(self, to_process, edit_mode=False):
+        bills = self._sat_vendor_bills()
+        if not bills:
+            return super()._init_payments(to_process, edit_mode=edit_mode)
+        key, reference, fingerprint = self._sat_vendor_intent(bills)
+        if len(to_process) != 1:
+            raise ValidationError(_('Register one payment per voucher reference.'))
+        values = to_process[0]['create_vals']
+        if (to_process[0]['to_reconcile'].move_id != bills
+                or values.get('company_id') != bills.company_id.id
+                or values.get('partner_type') != 'supplier'
+                or values.get('payment_type') != 'outbound'
+                or values.get('currency_id') != self.currency_id.id
+                or self.currency_id.compare_amounts(values.get('amount', 0), self.amount) != 0
+                or values.get('write_off_line_vals')):
+            raise ValidationError(_('Native payment details do not match this voucher. Review the bill and payment method.'))
+        payments = super()._init_payments(to_process, edit_mode=edit_mode)
+        payments._sat_bind_vendor_intent(key, reference, fingerprint)
+        return payments

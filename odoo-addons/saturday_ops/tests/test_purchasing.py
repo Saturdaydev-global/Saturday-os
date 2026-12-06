@@ -141,14 +141,19 @@ class TestUtilityPayments(TransactionCase):
                 active_model='account.move', active_ids=bill.ids).create({
                     'journal_id': self.cash.id, 'amount': amount,
                     'payment_date': date, 'communication': reference,
-                    'payment_difference_handling': 'open',
+                    'payment_difference_handling': 'open', 'sat_vendor_intent_ref': reference,
                 })
         first = register(300, '2026-12-02', 'TEST-PAY-1')
         first_payment = first._create_payments()
         self.assertEqual(bill.amount_residual, 700)
-        with self.assertRaises(ValidationError), self.env.cr.savepoint():
-            first._create_payments()
-            self.env.flush_all()
+        self.assertEqual(first._create_payments(), first_payment)
+        recreated = register(300, '2026-12-02', 'TEST-PAY-1')
+        self.assertNotEqual(first.id, recreated.id)
+        self.assertEqual(recreated._create_payments(), first_payment)
+        self.assertEqual(bill.amount_residual, 700)
+        changed = register(301, '2026-12-02', 'TEST-PAY-1')
+        with self.assertRaises(ValidationError):
+            changed._create_payments()
         self.assertEqual(bill.amount_residual, 700)
         second = register(200, '2026-12-03', 'TEST-CHEQUE-2')
         second_payment = second._create_payments()
@@ -209,11 +214,91 @@ class TestUtilityPayments(TransactionCase):
                 active_model='account.move', active_ids=bill.ids).create({
                     'journal_id': self.cash.id, 'amount': amount,
                     'communication': memo, 'payment_difference_handling': 'open',
+                    'sat_vendor_intent_ref': memo,
                 })
             payments |= wizard._create_payments()
             self.assertEqual(bill.amount_residual, balance)
         self.assertEqual(bill._get_reconciled_payments(), payments)
         self.assertEqual(bill.payment_state, 'partial')
+
+
+    def _standalone_material_bill(self, currency):
+        material = self.env['product.product'].create({
+            'name': 'Synthetic titanium', 'type': 'consu', 'is_storable': True,
+            'sat_raw_material': True, 'purchase_ok': True, 'sale_ok': False,
+            'company_id': self.company.id, 'property_account_expense_id': self.expense.id,
+        })
+        values = self.bill_values()
+        values.update({
+            'currency_id': currency.id, 'sat_utility_account_id': False,
+            'sat_billing_month': False, 'ref': 'TEST-MATERIAL-BILL',
+            'invoice_line_ids': [Command.create({
+                'product_id': material.id, 'quantity': 1, 'price_unit': 1000,
+                'account_id': self.expense.id, 'tax_ids': [Command.clear()],
+            })],
+        })
+        return self.env['account.move'].create(values)
+
+    def _vendor_wizard(self, bill, reference, amount=200, **extra):
+        return self.env['account.payment.register'].with_context(
+            active_model='account.move', active_ids=bill.ids).create({
+                'journal_id': self.cash.id, 'amount': amount,
+                'payment_date': '2026-12-03', 'communication': 'Synthetic voucher',
+                'payment_difference_handling': 'open',
+                'sat_vendor_intent_ref': reference, **extra,
+            })
+
+    def test_standalone_material_currency_and_payment(self):
+        usd = self.env.ref('base.USD')
+        usd.active = True
+        foreign = self._standalone_material_bill(usd)
+        self.assertFalse(foreign.invoice_line_ids.purchase_line_id)
+        with self.assertRaises(ValidationError):
+            foreign.action_post()
+        self.assertEqual(foreign.state, 'draft')
+        bill = self._standalone_material_bill(self.lkr)
+        bill.action_post()
+        with self.assertRaises(ValidationError):
+            self._vendor_wizard(bill, 'TEST-FOREIGN', currency_id=usd.id)._create_payments()
+        self.assertEqual(bill.amount_residual, 1000)
+        self.assertFalse(bill._get_reconciled_payments())
+        payment = self._vendor_wizard(bill, 'TEST-LKR')._create_payments()
+        self.assertEqual(payment.currency_id, self.lkr)
+        self.assertEqual(bill.amount_residual, 800)
+
+    def test_vendor_intent_replay_conflict_and_new_partial(self):
+        bill = self._standalone_material_bill(self.lkr)
+        bill.action_post()
+        with self.assertRaises(ValidationError):
+            self._vendor_wizard(bill, False)._create_payments()
+        first_wizard = self._vendor_wizard(bill, 'VOUCHER-001')
+        action = first_wizard.action_create_payments()
+        first = self.env['account.payment'].browse(action['res_id'])
+        self.assertEqual(bill.amount_residual, 800)
+        first_wizard.unlink()
+        recreated = self._vendor_wizard(bill, ' voucher-001 ')
+        self.assertEqual(recreated.action_create_payments()['res_id'], first.id)
+        with self.assertRaises(ValidationError):
+            self._vendor_wizard(bill, 'VOUCHER-001', amount=201)._create_payments()
+        with self.assertRaises(ValidationError):
+            self._vendor_wizard(bill, 'VOUCHER-001', payment_date='2026-12-04')._create_payments()
+        other = self.env['account.move'].create(dict(self.bill_values(), ref='TEST-OTHER-BILL'))
+        other.action_post()
+        with self.assertRaises(ValidationError):
+            self._vendor_wizard(other, 'VOUCHER-001')._create_payments()
+        self.assertEqual(other.amount_residual, 1000)
+        self.assertEqual(bill._get_reconciled_payments(), first)
+        with self.assertRaises(AccessError):
+            first.write({'sat_vendor_request_key': False})
+        with self.assertRaises(UserError):
+            first.unlink()
+        second = self._vendor_wizard(bill, 'VOUCHER-002')._create_payments()
+        self.assertNotEqual(second, first)
+        self.assertEqual(bill.amount_residual, 600)
+        self.assertEqual(bill._get_reconciled_payments(), first | second)
+        with self.assertRaises(ValidationError):
+            self._vendor_wizard(bill, 'VOUCHER-003', amount=601)._create_payments()
+        self.assertEqual(bill.amount_residual, 600)
 
     def test_utility_company_isolation(self):
         other = self.env['res.company'].create({'name': 'Synthetic other utility company'})
