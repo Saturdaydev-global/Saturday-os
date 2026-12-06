@@ -1,6 +1,5 @@
-from datetime import date, datetime
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
-from zoneinfo import ZoneInfo
 
 from odoo import http
 from odoo.exceptions import AccessError, ValidationError
@@ -8,6 +7,8 @@ from odoo.http import request
 from werkzeug.exceptions import BadRequest, Forbidden, NotFound
 
 from .operations import APP, json_response, parse_positive
+from ..models.employee_wages import business_today
+from ..models.employee_adjustments import target_record
 
 
 def require_salary():
@@ -37,15 +38,31 @@ def wage_row(wage):
     }
 
 
+def accounting_status(record):
+    if record.voided:
+        return 'voided'
+    if not record.payment_match_ids:
+        return 'unverified'
+    if not request.env.user.has_group('account.group_account_readonly'):
+        return 'linked'
+    try:
+        record.payment_match_ids._check_payment(record, record.payment_match_ids.payment_id)
+    except (ValidationError, AccessError):
+        return 'review'
+    return 'verified'
+
+
 def advance_row(advance):
     return {'id': advance.id, 'day': str(advance.day), 'reference': advance.reference,
-            'amount': advance.amount_cents, 'remaining': advance.remaining_cents}
+            'amount': advance.amount_cents, 'remaining': advance.remaining_cents,
+            'voided': advance.voided, 'accounting': accounting_status(advance)}
 
 
 def settlement_row(line):
     return {'id': line.id, 'day': str(line.day), 'wageDay': str(line.wage_id.day),
             'reference': line.reference, 'paid': line.paid_cents, 'deduction': line.deduction_cents,
-            'advance': line.advance_id.reference or None}
+            'advance': line.advance_id.reference or None, 'voided': line.voided,
+            'accounting': accounting_status(line) if line.paid_cents else 'not applicable'}
 
 
 class SaturdayWages(http.Controller):
@@ -59,7 +76,7 @@ class SaturdayWages(http.Controller):
             ('Content-Type', 'text/html; charset=utf-8'), ('Cache-Control', 'no-store')])
 
     @http.route('/sat/api/employees/wages', type='http', auth='user', methods=['GET'])
-    def report(self, employee_id=None, query='', page='1'):
+    def report(self, employee_id=None, query='', page='1', start=None, end=None):
         require_salary()
         env = request.env
         if len(query) > 100:
@@ -71,7 +88,9 @@ class SaturdayWages(http.Controller):
         response = {'employees': [{'id': e.id, 'name': e.name} for e in employees[:50]],
                     'employeesTruncated': len(employees) > 50, 'csrf': request.csrf_token(),
                     'wages': [], 'advances': [], 'settlements': [], 'outstanding': 0, 'count': 0,
-                    'advanceCount': 0, 'settlementCount': 0, 'openWages': [], 'openAdvances': []}
+                    'advanceCount': 0, 'settlementCount': 0, 'openWages': [], 'openAdvances': [],
+                    'corrections': [], 'correctionCount': 0,
+                    'canVerify': env.user.has_group('account.group_account_readonly')}
         if not employee_id:
             return json_response(response)
         employee = env['hr.employee'].with_context(active_test=False).search(
@@ -79,23 +98,87 @@ class SaturdayWages(http.Controller):
         if not employee:
             raise NotFound('Employee not found.')
         domain += [('employee_id', '=', employee.id)]
+        all_dates = list(domain)
+        try:
+            if start:
+                domain.append(('day', '>=', date.fromisoformat(start)))
+            if end:
+                domain.append(('day', '<=', date.fromisoformat(end)))
+            if start and end and date.fromisoformat(start) > date.fromisoformat(end):
+                raise ValueError
+        except (ValueError, TypeError):
+            raise BadRequest('Invalid report date range.') from None
         page = parse_positive(page, 'page', maximum=10000)
         wages = env['sat.employee.wage']
         advances = env['sat.employee.advance']
         settlements = env['sat.employee.settlement']
         offset = (page - 1) * 50
         totals = wages._read_group(domain, aggregates=['outstanding_cents:sum'])
+        corrections = env['sat.employee.correction']
+        audit_domain = list(all_dates)
+        if start:
+            audit_domain.append(('create_date', '>=', start + ' 00:00:00'))
+        if end:
+            audit_domain.append(('create_date', '<', str(date.fromisoformat(end) + timedelta(days=1)) + ' 00:00:00'))
         response.update({
             'wages': [wage_row(w) for w in wages.search(domain, limit=50, offset=offset)],
             'advances': [advance_row(a) for a in advances.search(domain, limit=50, offset=offset)],
             'settlements': [settlement_row(s) for s in settlements.search(domain, limit=50, offset=offset)],
-            'openWages': [wage_row(w) for w in wages.search(domain + [('outstanding_cents', '>', 0)], limit=100)],
-            'openAdvances': [advance_row(a) for a in advances.search(domain + [('remaining_cents', '>', 0)], limit=100)],
+            'openWages': [wage_row(w) for w in wages.search(all_dates + [('outstanding_cents', '>', 0)], limit=100)],
+            'openAdvances': [advance_row(a) for a in advances.search(all_dates + [('remaining_cents', '>', 0)], limit=100)],
             'outstanding': (totals[0][0] or 0) if totals else 0,
             'count': wages.search_count(domain), 'advanceCount': advances.search_count(domain),
             'settlementCount': settlements.search_count(domain),
+            'correctionCount': corrections.search_count(audit_domain),
+            'corrections': [{'id': c.id, 'kind': c.kind, 'reference': c.reference, 'reason': c.reason,
+                             'before': c.before, 'after': c.after, 'date': str(c.create_date),
+                             'target': c[c.kind + '_id'].id} for c in corrections.search(audit_domain, limit=50, offset=offset)],
         })
         return json_response(response)
+
+    @http.route('/sat/api/employees/wages/correct', type='http', auth='user', methods=['POST'])
+    def correct(self, employee_id=None, kind=None, record_id=None, reference=None, reason=None,
+                base=None, overtime=None, overtime_hours=None):
+        require_salary()
+        env = request.env
+        try:
+            with env.cr.savepoint():
+                target = target_record(env, kind, parse_positive(record_id, 'record'))
+                if target.employee_id.id != parse_positive(employee_id, 'employee'):
+                    raise ValidationError('Select a record for this employee.')
+                values = None
+                if kind == 'wage':
+                    if base is None or base == '':
+                        raise ValidationError('Enter the corrected approved wage.')
+                    try:
+                        hours = float(overtime_hours or '0')
+                    except ValueError:
+                        raise ValidationError('Enter valid overtime hours.') from None
+                    values = {'base_cents': amount(base), 'overtime_cents': amount(overtime),
+                              'overtime_hours': hours}
+                result = env['sat.employee.correction']._correct(kind, target.id, reference, reason, values)
+        except ValidationError as exc:
+            return request.make_json_response({'error': str(exc)}, status=400, headers=[('Cache-Control', 'no-store')])
+        except AccessError:
+            raise Forbidden('Salary access is required.') from None
+        return json_response({'id': result.id})
+
+    @http.route('/sat/api/employees/wages/verify', type='http', auth='user', methods=['POST'])
+    def verify(self, employee_id=None, kind=None, record_id=None, payment_id=None):
+        require_salary()
+        env = request.env
+        try:
+            with env.cr.savepoint():
+                target = target_record(env, kind, parse_positive(record_id, 'record'))
+                if target.employee_id.id != parse_positive(employee_id, 'employee'):
+                    raise ValidationError('Select a record for this employee.')
+                result = env['sat.employee.payment.match']._match(
+                    kind, target.id, parse_positive(payment_id, 'native payment'))
+        except ValidationError as exc:
+            return request.make_json_response({'error': str(exc)}, status=400, headers=[('Cache-Control', 'no-store')])
+        except AccessError:
+            raise Forbidden('Salary and accounting access are required.') from None
+        return json_response({'id': result.id})
 
     @http.route('/sat/api/employees/wages/record', type='http', auth='user', methods=['POST'])
     def record(self, kind=None, employee_id=None, day=None, reference=None, base=None,
@@ -107,7 +190,7 @@ class SaturdayWages(http.Controller):
         company = [('company_id', '=', env.company.id)]
         try:
             selected_day = date.fromisoformat(day or '')
-            if selected_day.isoformat() != day or selected_day > datetime.now(ZoneInfo('Asia/Colombo')).date():
+            if selected_day.isoformat() != day or selected_day > business_today():
                 raise ValueError
         except (ValueError, TypeError):
             raise BadRequest('Enter a valid date no later than today.') from None

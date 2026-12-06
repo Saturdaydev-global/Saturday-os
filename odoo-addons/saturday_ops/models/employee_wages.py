@@ -21,12 +21,16 @@ def cents(value):
     return value
 
 
+def business_today():
+    return datetime.now(ZoneInfo('Asia/Colombo')).date()
+
+
 def day(value):
     try:
         result = fields.Date.to_date(value)
     except (ValueError, TypeError):
         raise ValidationError('Enter a valid date.') from None
-    if not result or result > datetime.now(ZoneInfo('Asia/Colombo')).date():
+    if not result or result > business_today():
         raise ValidationError('Enter a date no later than today.')
     return result
 
@@ -67,12 +71,13 @@ class EmployeeWage(models.Model):
     _one_per_day = models.Constraint(
         'UNIQUE(company_id, employee_id, day)', 'A wage already exists for this employee and date.')
 
-    @api.depends('base_cents', 'overtime_cents', 'settlement_ids.paid_cents', 'settlement_ids.deduction_cents')
+    @api.depends('base_cents', 'overtime_cents', 'settlement_ids.paid_cents', 'settlement_ids.deduction_cents', 'settlement_ids.voided')
     def _compute_totals(self):
         for wage in self:
             wage.gross_cents = wage.base_cents + wage.overtime_cents
-            wage.paid_cents = sum(wage.settlement_ids.mapped('paid_cents'))
-            wage.deducted_cents = sum(wage.settlement_ids.mapped('deduction_cents'))
+            active = wage.settlement_ids.filtered(lambda line: not line.voided)
+            wage.paid_cents = sum(active.mapped('paid_cents'))
+            wage.deducted_cents = sum(active.mapped('deduction_cents'))
             wage.outstanding_cents = wage.gross_cents - wage.paid_cents - wage.deducted_cents
 
     @api.model_create_multi
@@ -106,6 +111,12 @@ class EmployeeWage(models.Model):
         self.ensure_one()
         # Update the parent row to serialize allocations under repeatable read.
         super().write({'revision': self.revision + 1})
+        self.flush_recordset(['revision'])
+
+
+    def _apply_correction(self, values):
+        self.ensure_one()
+        return super().write(values)
 
 
 class EmployeeAdvance(models.Model):
@@ -119,16 +130,19 @@ class EmployeeAdvance(models.Model):
     day = fields.Date(required=True)
     reference = fields.Char(required=True)
     amount_cents = fields.Integer(required=True)
+    voided = fields.Boolean(readonly=True, default=False)
+    payment_match_ids = fields.One2many('sat.employee.payment.match', 'advance_id', readonly=True)
     settlement_ids = fields.One2many('sat.employee.settlement', 'advance_id', readonly=True)
     remaining_cents = fields.Integer(compute='_compute_remaining', store=True)
     revision = fields.Integer(readonly=True, default=0)
     _unique_reference = models.Constraint(
         'UNIQUE(company_id, reference)', 'This advance reference has already been recorded.')
 
-    @api.depends('amount_cents', 'settlement_ids.deduction_cents')
+    @api.depends('amount_cents', 'voided', 'settlement_ids.deduction_cents', 'settlement_ids.voided')
     def _compute_remaining(self):
         for advance in self:
-            advance.remaining_cents = advance.amount_cents - sum(advance.settlement_ids.mapped('deduction_cents'))
+            active = advance.settlement_ids.filtered(lambda line: not line.voided)
+            advance.remaining_cents = 0 if advance.voided else advance.amount_cents - sum(active.mapped('deduction_cents'))
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -155,6 +169,12 @@ class EmployeeAdvance(models.Model):
     def _touch(self):
         self.ensure_one()
         super().write({'revision': self.revision + 1})
+        self.flush_recordset(['revision'])
+
+
+    def _void(self):
+        self.ensure_one()
+        return super().write({'voided': True})
 
 
 class EmployeeSettlement(models.Model):
@@ -169,6 +189,8 @@ class EmployeeSettlement(models.Model):
     day = fields.Date(required=True)
     reference = fields.Char(required=True)
     paid_cents = fields.Integer()
+    voided = fields.Boolean(readonly=True, default=False)
+    payment_match_ids = fields.One2many('sat.employee.payment.match', 'settlement_id', readonly=True)
     advance_id = fields.Many2one('sat.employee.advance', ondelete='restrict', check_company=True, index=True)
     deduction_cents = fields.Integer()
     _unique_reference = models.Constraint(
@@ -193,7 +215,7 @@ class EmployeeSettlement(models.Model):
             if payment_day < wage.day:
                 raise ValidationError('Settlement date cannot precede the wage date.')
             wage._touch()
-            existing = self.search([('wage_id', '=', wage.id)])
+            existing = self.search([('wage_id', '=', wage.id), ('voided', '=', False)])
             remaining = wage.base_cents + wage.overtime_cents - sum(
                 line.paid_cents + line.deduction_cents for line in existing)
             if paid + deduction > remaining:
@@ -204,10 +226,10 @@ class EmployeeSettlement(models.Model):
                     ('id', '=', vals.get('advance_id')), ('company_id', '=', company.id),
                     ('employee_id', '=', wage.employee_id.id),
                 ], limit=1)
-                if not advance or advance.day > payment_day:
+                if not advance or advance.day > payment_day or advance.voided:
                     raise ValidationError('Select an advance already issued to this employee.')
                 advance._touch()
-                deductions = self.search([('advance_id', '=', advance.id)])
+                deductions = self.search([('advance_id', '=', advance.id), ('voided', '=', False)])
                 if deduction > advance.amount_cents - sum(deductions.mapped('deduction_cents')):
                     raise ValidationError('Deduction exceeds the remaining advance.')
             elif vals.get('advance_id'):
@@ -224,3 +246,7 @@ class EmployeeSettlement(models.Model):
 
     def unlink(self):
         raise AccessError('Recorded settlements cannot be deleted.')
+
+    def _void(self):
+        self.ensure_one()
+        return super().write({'voided': True})

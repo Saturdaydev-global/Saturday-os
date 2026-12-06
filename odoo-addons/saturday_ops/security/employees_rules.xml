@@ -15,4 +15,14 @@
         <field name="model_id" ref="model_sat_employee_settlement"/>
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
+    <record id="employee_correction_company_rule" model="ir.rule">
+        <field name="name">Salary corrections: company isolation</field>
+        <field name="model_id" ref="model_sat_employee_correction"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="employee_payment_match_company_rule" model="ir.rule">
+        <field name="name">Salary payment evidence: company isolation</field>
+        <field name="model_id" ref="model_sat_employee_payment_match"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
 </odoo>
