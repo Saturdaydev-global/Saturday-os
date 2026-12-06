@@ -146,13 +146,14 @@ class StockAcceptance(unittest.TestCase):
         expect(page.get_by_text("Enough stock", exact=True)).not_to_be_visible()
 
     def test_st04_refresh_failure_and_recovery(self):
-        context = self.context("qa_stock")
+        context = self.context("qa_stock", service_workers="block")
         page = self.open_stock(context)
-        context.set_offline(True)
+        # Server-path failure while the browser still reports online.
+        page.route("**/sat/api/stock?**", lambda route: route.abort())
         page.get_by_role("button", name="Refresh").click()
         expect(page.get_by_role("alert")).to_be_visible()
         expect(page.get_by_text("Available stock", exact=True)).not_to_be_visible()
-        context.set_offline(False)
+        page.unroute("**/sat/api/stock?**")
         page.get_by_role("button", name="Refresh").click()
         expect(page.get_by_role("row").filter(has_text="QA-RED-100")).to_be_visible()
         self.assert_stock(context)
