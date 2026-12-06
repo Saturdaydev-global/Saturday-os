@@ -39,7 +39,10 @@ fn main() {
             }
             let origin = url.origin();
             let check = MenuItem::with_id(app, "check-update", "Check for updates", true, None::<&str>)?;
-            let tools = Submenu::with_items(app, "Saturday OS", true, &[&check])?;
+            let return_to_sales = MenuItem::with_id(app, "return-to-sales", "Return to sales from PDF", true, None::<&str>)?;
+            let mut sales_url = url.clone();
+            sales_url.set_query(Some("view=sales"));
+            let tools = Submenu::with_items(app, "Saturday OS", true, &[&check, &return_to_sales])?;
             let menu = Menu::with_items(app, &[&tools])?;
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("Saturday OS")
@@ -47,7 +50,17 @@ fn main() {
                 .menu(menu)
                 .on_navigation(move |next| next.origin() == origin)
                 .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-                .on_menu_event(|window, event| {
+                .on_menu_event(move |window, event| {
+                    if event.id().as_ref() == "return-to-sales" {
+                        if let Some(view) = window.app_handle().get_webview_window("main") {
+                            if view.url().is_ok_and(|current| current.path().starts_with("/sat/api/sales/bill/")) {
+                                if let Err(error) = view.navigate(sales_url.clone()) {
+                                    eprintln!("Could not return to sales: {error}");
+                                }
+                            }
+                        }
+                        return;
+                    }
                     if event.id().as_ref() != "check-update" || UPDATING.swap(true, Ordering::SeqCst) {
                         return;
                     }

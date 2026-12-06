@@ -92,6 +92,20 @@ jobs:
           python -m unittest discover -s "$qa_root/tests/e2e" -p 'test_*.py' -v 2>&1 | tee independent-qa.log
           grep -Eq '^Ran [1-9][0-9]* tests? in ' independent-qa.log
           grep -qx 'OK' independent-qa.log
+      - name: Verify committed independent sales sessions and PDF
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
+        env:
+          SAT_QA_DISPOSABLE: '1'
+          SAT_QA_PASSWORD: ci-only-independent-qa-password
+          SAT_QA_SALES_FIXTURE: ${{ runner.temp }}/sat-qa-sales.json
+        run: |
+          set -euo pipefail
+          docker compose run --rm -T -e SAT_QA_DISPOSABLE -e SAT_QA_PASSWORD odoo odoo shell -d saturday --no-http < tests/qa/seed_sales.py > "$RUNNER_TEMP/sat-qa-sales.log"
+          tail -n 1 "$RUNNER_TEMP/sat-qa-sales.log" > "$SAT_QA_SALES_FIXTURE"
+          python -m json.tool "$SAT_QA_SALES_FIXTURE" >/dev/null
+          python tests/qa/test_sales_concurrency.py 2>&1 | tee sales-concurrency.log
+          docker compose run --rm -T -e SAT_QA_DISPOSABLE odoo odoo shell -d saturday --no-http < tests/qa/audit_sales.py | tee sales-audit.log
+          grep -q 'Native committed audit passed' sales-audit.log
       - name: Rehearse database and filestore restore
         if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
         run: |
@@ -114,6 +128,8 @@ jobs:
             frontend/package-lock.json
             odoo-tests.log
             independent-qa.log
+            sales-concurrency.log
+            sales-audit.log
             browser-evidence/
           if-no-files-found: error
           retention-days: 7

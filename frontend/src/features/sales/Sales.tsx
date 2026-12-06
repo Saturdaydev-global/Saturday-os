@@ -228,7 +228,7 @@ export function Sales(){
         <div><span className="small">Outstanding</span><strong>{lkr(bill.outstanding)}</strong></div>
         <div><span className="small">Fulfillment / payment</span><strong className="sales-state">{bill.fulfillment} / {bill.paymentState.replaceAll('_',' ')}</strong></div></div>
       <div className="sales-actions">
-        <a className="secondary" href={`/sat/api/sales/bill/${bill.id}`} target="_blank" rel="noreferrer">Open / print PDF</a>
+        <a className="secondary" href={`/sat/api/sales/bill/${bill.id}`}>Open / print PDF</a>
         <a className="secondary" href={`/sat/api/sales/bill/${bill.id}?download=1`}>Download PDF</a>
         {bill.fulfillment==='reserved'&&<button className="secondary" disabled={blocked} onClick={()=>{if(confirm('Dispatch all reserved goods?'))start('dispatch',{orderId:bill.id})}}>Dispatch</button>}
         {!['dispatched','cancelled'].includes(bill.fulfillment)&&bill.paymentState==='not_paid'&&<button className="secondary" disabled={blocked} onClick={()=>{if(confirm('Cancel this order and reverse the unpaid invoice?'))start('cancel',{orderId:bill.id})}}>Cancel order</button>}

@@ -266,6 +266,25 @@ class TestUtilityPayments(TransactionCase):
         self.assertEqual(payment.currency_id, self.lkr)
         self.assertEqual(bill.amount_residual, 800)
 
+    def test_persisted_defaults_cannot_forge_vendor_payment_metadata(self):
+        defaults = self.env['ir.default']
+        for field in ('sat_vendor_request_key', 'sat_vendor_intent_ref', 'sat_vendor_intent_hash'):
+            defaults.set('account.payment', field, 'forged', company_id=self.company.id)
+        payment = self.env['account.payment'].create({
+            'payment_type': 'outbound', 'partner_type': 'supplier',
+            'partner_id': self.supplier.id, 'amount': 100,
+            'journal_id': self.cash.id, 'currency_id': self.lkr.id,
+            'payment_method_line_id': self.cash.outbound_payment_method_line_ids[:1].id,
+        })
+        self.assertFalse(payment.sat_vendor_request_key)
+        self.assertFalse(payment.sat_vendor_intent_ref)
+        self.assertFalse(payment.sat_vendor_intent_hash)
+        bill = self._standalone_material_bill(self.lkr)
+        bill.action_post()
+        actual = self._vendor_wizard(bill, 'REAL-VOUCHER')._create_payments()
+        self.assertEqual(actual.sat_vendor_intent_ref, 'REAL-VOUCHER')
+        self.assertEqual(bill.amount_residual, 800)
+
     def test_vendor_intent_replay_conflict_and_new_partial(self):
         bill = self._standalone_material_bill(self.lkr)
         bill.action_post()

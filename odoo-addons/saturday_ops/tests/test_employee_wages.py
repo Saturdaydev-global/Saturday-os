@@ -83,6 +83,23 @@ class TestEmployeeWages(HttpCase):
                 'advance_id': advance.id, 'deduction_cents': 100})
         self.assertEqual(wage.outstanding_cents, 10000)
 
+    def test_default_context_cannot_void_new_salary_records(self):
+        wage = self.env['sat.employee.wage'].with_user(self.manager).create({
+            'employee_id': self.employee.id, 'day': '2024-01-01', 'base_cents': 10000})
+        advance = self.env['sat.employee.advance'].with_user(self.manager).with_context(
+            default_voided=True).create({
+                'employee_id': self.employee.id, 'day': '2024-01-01',
+                'reference': 'DEFAULT-ADV', 'amount_cents': 4000})
+        self.assertFalse(advance.voided)
+        self.assertEqual(advance.remaining_cents, 4000)
+        settlement = self.env['sat.employee.settlement'].with_user(self.manager).with_context(
+            default_voided=True).create({
+                'wage_id': wage.id, 'day': '2024-01-02', 'reference': 'DEFAULT-PAY',
+                'paid_cents': 3000, 'advance_id': advance.id, 'deduction_cents': 1000})
+        self.assertFalse(settlement.voided)
+        self.assertEqual(wage.outstanding_cents, 6000)
+        self.assertEqual(advance.remaining_cents, 3000)
+
     def test_historical_selector_and_colombo_midnight(self):
         wages = self.env['sat.employee.wage'].with_user(self.manager)
         advances = self.env['sat.employee.advance'].with_user(self.manager)

@@ -156,13 +156,25 @@ class StockAcceptance(unittest.TestCase):
         page = self.open_stock(context)
         # Server-path failure while the browser still reports online.
         page.route("**/sat/api/stock?**", lambda route: route.abort())
-        page.get_by_role("button", name="Refresh").click()
+        page.get_by_label("Required quantity").fill("75")
+        expect(page.get_by_text("Available stock", exact=True)).not_to_be_visible()
         expect(page.get_by_role("alert")).to_be_visible()
         expect(page.get_by_text("Available stock", exact=True)).not_to_be_visible()
         page.unroute("**/sat/api/stock?**")
         page.get_by_role("button", name="Refresh").click()
         expect(page.get_by_role("row").filter(has_text="QA-RED-100")).to_be_visible()
         self.assert_stock(context)
+
+    def test_st04_idle_expiry_and_refresh(self):
+        context = self.context("qa_stock")
+        page = self.open_stock(context)
+        page.get_by_label("Required quantity").fill("75")
+        expect(page.get_by_text("Enough stock", exact=True)).to_be_visible()
+        expect(page.get_by_text("Stock check expired. Refresh to check current stock.")).to_be_visible(timeout=35000)
+        expect(page.get_by_text("Enough stock", exact=True)).not_to_be_visible()
+        expect(page.get_by_text("Available stock", exact=True)).not_to_be_visible()
+        page.get_by_role("button", name="Refresh").click()
+        expect(page.get_by_text("Enough stock", exact=True)).to_be_visible()
 
     def test_ui01_mobile_and_keyboard(self):
         context = self.context("qa_stock", viewport={"width": 390, "height": 844},
