@@ -1,4 +1,6 @@
+from datetime import datetime
 from math import isfinite
+from zoneinfo import ZoneInfo
 
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
@@ -24,7 +26,7 @@ def day(value):
         result = fields.Date.to_date(value)
     except (ValueError, TypeError):
         raise ValidationError('Enter a valid date.') from None
-    if not result or result > fields.Date.today():
+    if not result or result > datetime.now(ZoneInfo('Asia/Colombo')).date():
         raise ValidationError('Enter a date no later than today.')
     return result
 

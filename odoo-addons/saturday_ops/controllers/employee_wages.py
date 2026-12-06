@@ -1,4 +1,6 @@
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
 
 from odoo import http
 from odoo.exceptions import AccessError, ValidationError
@@ -69,7 +71,7 @@ class SaturdayWages(http.Controller):
         response = {'employees': [{'id': e.id, 'name': e.name} for e in employees[:50]],
                     'employeesTruncated': len(employees) > 50, 'csrf': request.csrf_token(),
                     'wages': [], 'advances': [], 'settlements': [], 'outstanding': 0, 'count': 0,
-                    'advanceCount': 0, 'settlementCount': 0}
+                    'advanceCount': 0, 'settlementCount': 0, 'openWages': [], 'openAdvances': []}
         if not employee_id:
             return json_response(response)
         employee = env['hr.employee'].with_context(active_test=False).search(
@@ -87,7 +89,9 @@ class SaturdayWages(http.Controller):
             'wages': [wage_row(w) for w in wages.search(domain, limit=50, offset=offset)],
             'advances': [advance_row(a) for a in advances.search(domain, limit=50, offset=offset)],
             'settlements': [settlement_row(s) for s in settlements.search(domain, limit=50, offset=offset)],
-            'outstanding': totals[0][0] or 0 if totals else 0,
+            'openWages': [wage_row(w) for w in wages.search(domain + [('outstanding_cents', '>', 0)], limit=100)],
+            'openAdvances': [advance_row(a) for a in advances.search(domain + [('remaining_cents', '>', 0)], limit=100)],
+            'outstanding': (totals[0][0] or 0) if totals else 0,
             'count': wages.search_count(domain), 'advanceCount': advances.search_count(domain),
             'settlementCount': settlements.search_count(domain),
         })
@@ -96,15 +100,23 @@ class SaturdayWages(http.Controller):
     @http.route('/sat/api/employees/wages/record', type='http', auth='user', methods=['POST'])
     def record(self, kind=None, employee_id=None, day=None, reference=None, base=None,
                overtime_hours=None, overtime=None, payment=None, deduction=None,
-               wage_id=None, advance_id=None, advance=None):
+               wage_id=None, advance_id=None, advance=None, wage_day=None, advance_reference=None):
         require_salary()
         env = request.env
         employee = parse_positive(employee_id, 'employee')
         company = [('company_id', '=', env.company.id)]
         try:
+            selected_day = date.fromisoformat(day or '')
+            if selected_day.isoformat() != day or selected_day > datetime.now(ZoneInfo('Asia/Colombo')).date():
+                raise ValueError
+        except (ValueError, TypeError):
+            raise BadRequest('Enter a valid date no later than today.') from None
+        try:
             # Roll back the entire allocation, including parent revisions, before returning an error.
             with env.cr.savepoint():
                 if kind == 'wage':
+                    if base is None or base == '':
+                        raise BadRequest('Enter the approved daily wage.')
                     try:
                         hours = float(overtime_hours or '0')
                     except ValueError:
@@ -128,11 +140,27 @@ class SaturdayWages(http.Controller):
                     record = existing or model.create(vals)
                 elif kind == 'settlement':
                     model = env['sat.employee.settlement']
-                    wage = parse_positive(wage_id, 'wage')
-                    if not env['sat.employee.wage'].search(company + [
-                            ('id', '=', wage), ('employee_id', '=', employee)], limit=1):
+                    if wage_id:
+                        wage_domain = [('id', '=', parse_positive(wage_id, 'wage'))]
+                    elif wage_day:
+                        try:
+                            wage_date = date.fromisoformat(wage_day)
+                        except (ValueError, TypeError):
+                            raise ValidationError('Enter the recorded wage date.') from None
+                        wage_domain = [('day', '=', wage_date)]
+                    else:
+                        raise ValidationError('Select a wage or enter the recorded wage date.')
+                    wage = env['sat.employee.wage'].search(company + wage_domain + [
+                        ('employee_id', '=', employee)], limit=1).id
+                    if not wage:
                         raise ValidationError('Select a wage for this employee.')
                     advance_record = parse_positive(advance_id, 'advance') if advance_id else False
+                    if not advance_record and advance_reference:
+                        advance_record = env['sat.employee.advance'].search(company + [
+                            ('employee_id', '=', employee), ('reference', '=', advance_reference.strip().upper()),
+                        ], limit=1).id
+                        if not advance_record:
+                            raise ValidationError('Advance reference not found for this employee.')
                     ref = (reference or '').strip().upper()
                     vals = {'wage_id': wage, 'day': day, 'reference': ref, 'paid_cents': amount(payment),
                             'advance_id': advance_record, 'deduction_cents': amount(deduction)}

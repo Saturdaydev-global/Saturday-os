@@ -4,7 +4,7 @@ type Employee={id:number;name:string};
 type Wage={id:number;day:string;base:number;overtimeHours:number;overtime:number;gross:number;paid:number;deducted:number;outstanding:number};
 type Advance={id:number;day:string;reference:string;amount:number;remaining:number};
 type Settlement={id:number;day:string;wageDay:string;reference:string;paid:number;deduction:number;advance:string|null};
-type Report={employees:Employee[];employeesTruncated:boolean;csrf:string;wages:Wage[];advances:Advance[];settlements:Settlement[];outstanding:number;count:number;advanceCount:number;settlementCount:number};
+type Report={employees:Employee[];employeesTruncated:boolean;csrf:string;wages:Wage[];advances:Advance[];settlements:Settlement[];outstanding:number;count:number;advanceCount:number;settlementCount:number;openWages:Wage[];openAdvances:Advance[]};
 type Kind='wage'|'advance'|'settlement';
 const money=(cents:number)=>new Intl.NumberFormat('en-LK',{style:'currency',currency:'LKR'}).format(cents/100);
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Colombo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -68,7 +68,7 @@ export function Wages(){
             <label>Date<input name="day" type="date" defaultValue={today()} max={today()} required/></label>
             {kind==='wage'&&<>{number('base','Approved daily wage (LKR)',true)}<label>Approved overtime hours<input name="overtime_hours" type="number" min="0" max="24" step="0.01" defaultValue="0" required/></label>{number('overtime','Approved overtime pay (LKR)')}</>}
             {kind==='advance'&&<>{number('advance','Amount issued (LKR)',true)}<label>Advance reference<input name="reference" required maxLength={100}/></label></>}
-            {kind==='settlement'&&<><label>Wage date<select name="wage_id" required defaultValue=""><option value="">Select wage</option>{report.wages.filter(w=>w.outstanding>0).map(w=><option key={w.id} value={w.id}>{w.day} — {money(w.outstanding)} due</option>)}</select></label>{number('payment','Amount paid (LKR)')}<label>Advance<select name="advance_id" defaultValue=""><option value="">No advance deduction</option>{report.advances.filter(a=>a.remaining>0).map(a=><option key={a.id} value={a.id}>{a.reference} — {money(a.remaining)} left</option>)}</select></label>{number('deduction','Approved advance deduction (LKR)')}<label>Payment / deduction reference<input name="reference" required maxLength={100}/></label></>}
+            {kind==='settlement'&&<><label>Wage date<select name="wage_id" defaultValue=""><option value="">Enter a wage date below</option>{report.openWages.map(w=><option key={w.id} value={w.id}>{w.day} — {money(w.outstanding)} due</option>)}</select></label><label>Other wage date<input name="wage_day" type="date" max={today()}/></label>{number('payment','Amount paid (LKR)')}<label>Advance<select name="advance_id" defaultValue=""><option value="">No advance deduction</option>{report.openAdvances.map(a=><option key={a.id} value={a.id}>{a.reference} — {money(a.remaining)} left</option>)}</select></label><label>Other advance reference<input name="advance_reference" maxLength={100}/></label>{number('deduction','Approved advance deduction (LKR)')}<label>Payment / deduction reference<input name="reference" required maxLength={100}/></label></>}
           </section>
           <button type="submit" className="secondary">{busy?'Saving…':'Save record'}</button>
         </fieldset>
