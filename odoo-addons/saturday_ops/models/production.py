@@ -1,0 +1,44 @@
+from odoo import api, fields, models
+from odoo.exceptions import ValidationError
+
+
+class StockWarehouse(models.Model):
+    _inherit = 'stock.warehouse'
+
+    sat_production_hold_id = fields.Many2one(
+        'stock.location', string='Production holding location', check_company=True,
+        domain="[('usage', '=', 'internal'), ('company_id', '=', company_id)]")
+
+    @api.constrains('sat_production_hold_id', 'lot_stock_id')
+    def _check_sat_production_hold(self):
+        for warehouse in self.filtered('sat_production_hold_id'):
+            warehouse._sat_check_hold(warehouse.sat_production_hold_id)
+
+    def _sat_check_hold(self, hold):
+        self.ensure_one()
+        roots = self.search([('company_id', '=', self.company_id.id)]).lot_stock_id
+        if (not hold or hold.usage != 'internal' or hold.company_id != self.company_id
+               ):
+            raise ValidationError('Configure an internal production holding location outside saleable stock.')
+        # Also reject ancestors of saleable locations.
+        if any(str(root.id) in hold.parent_path.split('/') or
+               str(hold.id) in root.parent_path.split('/') for root in roots):
+            raise ValidationError('Production holding must be outside every saleable stock subtree.')
+
+
+class MrpProduction(models.Model):
+    _inherit = 'mrp.production'
+
+    sat_production_key = fields.Char(copy=False, index=True)
+    sat_production_hash = fields.Char(copy=False)
+    sat_production_date = fields.Date(copy=False, index=True)
+    sat_employee_id = fields.Many2one('hr.employee', copy=False, check_company=True)
+    sat_warehouse_id = fields.Many2one('stock.warehouse', copy=False, check_company=True)
+    sat_rejected = fields.Integer(copy=False)
+    sat_damaged = fields.Integer(copy=False)
+    sat_release_at = fields.Datetime(copy=False)
+    sat_release_user_id = fields.Many2one('res.users', copy=False)
+    sat_release_move_id = fields.Many2one('stock.move', copy=False, check_company=True)
+
+    _sat_request_unique = models.Constraint(
+        'UNIQUE(company_id, sat_production_key)', 'Production request already recorded.')

@@ -1,0 +1,124 @@
+import json
+from uuid import uuid4
+
+from odoo import Command, fields
+from odoo.tests import HttpCase, tagged
+from odoo.tests.common import new_test_user
+
+
+@tagged('-at_install', 'post_install')
+class TestProductionApi(HttpCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        env = cls.env
+        cls.company = env.company
+        cls.warehouse = env['stock.warehouse'].search([('company_id', '=', cls.company.id)], limit=1)
+        cls.hold = env['stock.location'].create({
+            'name': 'Synthetic curing', 'usage': 'internal',
+            'location_id': cls.warehouse.view_location_id.id, 'company_id': cls.company.id,
+        })
+        cls.warehouse.sat_production_hold_id = cls.hold
+        cls.worker = new_test_user(env, login='sat_mfg_worker', groups='base.group_user,mrp.group_mrp_user',
+                                   company_id=cls.company.id)
+        cls.manager = new_test_user(env, login='sat_mfg_manager', groups='base.group_user,mrp.group_mrp_manager',
+                                    company_id=cls.company.id)
+        cls.stock_user = new_test_user(env, login='sat_mfg_stock', groups='base.group_user,stock.group_stock_user',
+                                       company_id=cls.company.id)
+        cls.employee = env['hr.employee'].create({'name': 'Synthetic production worker', 'company_id': cls.company.id})
+        cls.finished = env['product.product'].create({
+            'name': 'Synthetic paving stone', 'type': 'consu', 'is_storable': True,
+            'sale_ok': True, 'company_id': cls.company.id,
+        })
+        cls.raw = env['product.product'].create({
+            'name': 'Synthetic cement', 'type': 'consu', 'is_storable': True,
+            'company_id': cls.company.id,
+        })
+        cls.bom = env['mrp.bom'].create({
+            'product_tmpl_id': cls.finished.product_tmpl_id.id, 'product_id': cls.finished.id,
+            'product_qty': 1, 'product_uom_id': cls.finished.uom_id.id, 'consumption': 'flexible',
+            'company_id': cls.company.id, 'bom_line_ids': [Command.create({
+                'product_id': cls.raw.id, 'product_qty': 1, 'product_uom_id': cls.raw.uom_id.id,
+            })],
+        })
+        env['stock.quant']._update_available_quantity(cls.raw, cls.warehouse.lot_stock_id, 2000)
+
+    def login(self, user):
+        self.authenticate(user.login, user.login)
+        response = self.url_open('/sat/api/production/options')
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()['csrf']
+
+    def entry(self, **changes):
+        return dict({
+            'requestKey': str(uuid4()), 'date': str(fields.Date.today()), 'productId': self.finished.id,
+            'warehouseId': self.warehouse.id, 'employeeId': self.employee.id, 'produced': 1000,
+            'rejected': 25, 'damaged': 0, 'materials': {str(self.bom.bom_line_ids.id): 1010},
+        }, **changes)
+
+    def record(self, csrf, data):
+        return self.url_open('/sat/api/production/record', data={'csrf_token': csrf, 'payload': json.dumps(data)})
+
+    def release(self, csrf, batch_id):
+        return self.url_open('/sat/api/production/release', data={'csrf_token': csrf, 'batch_id': str(batch_id)})
+
+    def available(self, product, location):
+        self.env.invalidate_all()
+        return product.with_context(location=location.id).free_qty
+
+    def test_mfg_01_hold_scrap_release_and_retry(self):
+        csrf = self.login(self.worker)
+        data = self.entry()
+        response = self.url_open('/sat/api/production/materials', params={
+            'product_id': self.finished.id, 'warehouse_id': self.warehouse.id, 'produced': 1000})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['rows'][0]['expected'], 1000)
+        response = self.record(csrf, data)
+        self.assertEqual(response.status_code, 200, response.text)
+        batch = response.json()
+        self.assertEqual(batch['saleable'], 0)
+        self.assertEqual(batch['materials'][0]['quantity'], 1010)
+        self.assertEqual(self.available(self.finished, self.hold), 975)
+        self.assertEqual(self.available(self.finished, self.warehouse.lot_stock_id), 0)
+        self.assertEqual(self.available(self.raw, self.warehouse.lot_stock_id), 990)
+        retry = self.record(csrf, data)
+        self.assertEqual(retry.status_code, 200, retry.text)
+        self.assertEqual(retry.json()['id'], batch['id'])
+        self.assertEqual(self.record(csrf, dict(data, rejected=26)).status_code, 409)
+        self.assertEqual(self.release(csrf, batch['id']).status_code, 403)
+        csrf = self.login(self.manager)
+        response = self.release(csrf, batch['id'])
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['saleable'], 975)
+        self.assertEqual(self.release(csrf, batch['id']).json()['saleable'], 975)
+        self.assertEqual(self.available(self.finished, self.hold), 0)
+        self.assertEqual(self.available(self.finished, self.warehouse.lot_stock_id), 975)
+        self.assertEqual(self.available(self.raw, self.warehouse.lot_stock_id), 990)
+        mo = self.env['mrp.production'].browse(batch['id'])
+        self.assertEqual(mo.state, 'done')
+        self.assertEqual(self.env['stock.scrap'].search_count([('origin', '=', mo.name), ('state', '=', 'done')]), 1)
+        self.assertEqual(mo.sat_release_move_id.state, 'done')
+        history = self.url_open('/sat/api/production/history').json()
+        self.assertEqual(history['rows'][0]['id'], mo.id)
+
+    def test_insufficient_material_rolls_back_and_retry(self):
+        csrf = self.login(self.worker)
+        data = self.entry(materials={str(self.bom.bom_line_ids.id): 3000})
+        response = self.record(csrf, data)
+        self.assertEqual(response.status_code, 400, response.text)
+        self.env.invalidate_all()
+        self.assertFalse(self.env['mrp.production'].search([('sat_production_key', '=', data['requestKey'])]))
+        self.assertEqual(self.available(self.raw, self.warehouse.lot_stock_id), 2000)
+        self.assertEqual(self.available(self.finished, self.hold), 0)
+        data['materials'] = {str(self.bom.bom_line_ids.id): 1000}
+        response = self.record(csrf, data)
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_reject_invalid_and_unprivileged(self):
+        csrf = self.login(self.worker)
+        self.assertEqual(self.record(csrf, self.entry(rejected=1001)).status_code, 400)
+        self.assertEqual(self.record(csrf, self.entry(produced=1.5)).status_code, 400)
+        self.assertEqual(self.record(csrf, self.entry(materials={})).status_code, 400)
+        self.assertEqual(self.record(csrf, self.entry(employeeId=2147483647)).status_code, 404)
+        self.authenticate(self.stock_user.login, self.stock_user.login)
+        self.assertEqual(self.url_open('/sat/api/production/options').status_code, 403)

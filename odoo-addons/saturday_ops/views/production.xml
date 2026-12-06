@@ -1,0 +1,12 @@
+<odoo>
+    <record id="warehouse_production_hold" model="ir.ui.view">
+        <field name="name">stock.warehouse.production.hold</field>
+        <field name="model">stock.warehouse</field>
+        <field name="inherit_id" ref="stock.view_warehouse"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form//field[@name='lot_stock_id']" position="after">
+                <field name="sat_production_hold_id" options="{'no_create': True}"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

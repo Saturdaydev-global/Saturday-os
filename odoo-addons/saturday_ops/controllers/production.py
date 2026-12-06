@@ -1,0 +1,259 @@
+import hashlib
+import json
+import math
+from datetime import date
+from uuid import UUID
+
+from psycopg2 import IntegrityError
+from odoo import fields, http
+from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.http import request
+from werkzeug.exceptions import BadRequest, Forbidden, NotFound
+
+from .operations import json_response, parse_positive
+
+
+def require_production(manager=False):
+    group = 'mrp.group_mrp_manager' if manager else 'mrp.group_mrp_user'
+    if not request.env.user.has_group(group):
+        raise Forbidden('Manufacturing permission is required.')
+
+
+def current_record(model, record_id, label, shared=False):
+    env = request.env
+    companies = [False, env.company.id] if shared else [env.company.id]
+    record = env[model].search([
+        ('id', '=', parse_positive(record_id, label)), ('company_id', 'in', companies)
+    ], limit=1)
+    if not record:
+        raise NotFound(f'{label} not found.')
+    return record
+
+
+def quantity(value, label, integer=False, maximum=10_000_000):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise BadRequest(f'Invalid {label}.')
+    if not math.isfinite(value) or value < 0 or value > maximum or (integer and int(value) != value):
+        raise BadRequest(f'Invalid {label}.')
+    return int(value) if integer else float(value)
+
+
+def production_setup(product_id, warehouse_id):
+    env = request.env
+    product = current_record('product.product', product_id, 'Product', shared=True)
+    warehouse = current_record('stock.warehouse', warehouse_id, 'Warehouse')
+    if not product.is_storable or not product.sale_ok or product.tracking != 'none':
+        raise ValidationError('Select an untracked, stockable sale product.')
+    if warehouse.manufacture_steps != 'mrp_one_step' or not warehouse.manu_type_id:
+        raise ValidationError('The simple production entry requires one-step manufacturing.')
+    warehouse._sat_check_hold(warehouse.sat_production_hold_id)
+    bom = env['mrp.bom']._bom_find(product, picking_type=warehouse.manu_type_id,
+                                  company_id=env.company.id, bom_type='normal')[product]
+    if not bom or bom.operation_ids or bom.byproduct_ids or bom.product_uom_id != product.uom_id:
+        raise ValidationError('Configure a simple manufacturing BOM in the product stock unit, without operations or by-products.')
+    return product, warehouse, bom
+
+
+def material_rows(product, bom, produced):
+    _, lines = bom.explode(product, produced / bom.product_qty, picking_type=bom.picking_type_id)
+    rows = []
+    for line, data in lines:
+        if line.child_bom_id and line.child_bom_id.type == 'phantom':
+            continue
+        if not line.product_id.is_storable or line.product_id.tracking != 'none':
+            raise ValidationError('Components must be untracked, stockable materials.')
+        rows.append({'id': line.id, 'name': line.product_id.display_name,
+                     'unit': line.product_uom_id.name, 'expected': data['qty']})
+    if not rows or len({r['id'] for r in rows}) != len(rows):
+        raise ValidationError('A nonempty BOM with distinct component lines is required.')
+    return rows
+
+
+def batch_data(mo):
+    employee = request.env['hr.employee.public'].with_context(active_test=False).search([
+        ('id', '=', mo.sat_employee_id.id), ('company_id', '=', mo.company_id.id)], limit=1)
+    return {'id': mo.id, 'name': mo.name, 'date': str(mo.sat_production_date),
+            'product': mo.product_id.display_name, 'employee': employee.name or '',
+            'warehouse': mo.sat_warehouse_id.name, 'produced': mo.product_qty,
+            'rejected': mo.sat_rejected, 'damaged': mo.sat_damaged,
+            'saleable': mo.product_qty - mo.sat_rejected - mo.sat_damaged if mo.sat_release_at else 0,
+            'released': bool(mo.sat_release_at),
+            'materials': [{'name': m.product_id.display_name, 'unit': m.product_uom.name,
+                           'quantity': m.quantity if m.state == 'done' else 0}
+                          for m in mo.move_raw_ids if not m.scrap_id]}
+
+
+def failure(message, status):
+    return request.make_json_response({'error': message}, status=status,
+                                      headers=[('Cache-Control', 'no-store')])
+
+
+class SaturdayProduction(http.Controller):
+    @http.route('/sat/api/production/options', type='http', auth='user', methods=['GET'])
+    def options(self):
+        require_production()
+        env = request.env
+        employees = env['hr.employee.public'].search([('company_id', '=', env.company.id)], order='name,id')
+        return json_response({'csrf': request.csrf_token(),
+                              'canRelease': env.user.has_group('mrp.group_mrp_manager'),
+                              'employees': [{'id': e.id, 'name': e.name} for e in employees]})
+
+    @http.route('/sat/api/production/materials', type='http', auth='user', methods=['GET'])
+    def materials(self, product_id=None, warehouse_id=None, produced=None):
+        require_production()
+        try:
+            product, _, bom = production_setup(product_id, warehouse_id)
+            return json_response({'rows': material_rows(product, bom, parse_positive(produced, 'produced', maximum=10_000_000))})
+        except (UserError, ValidationError) as exc:
+            return failure(str(exc), 400)
+
+    @http.route('/sat/api/production/history', type='http', auth='user', methods=['GET'])
+    def history(self, page='1'):
+        require_production()
+        env = request.env
+        page = parse_positive(page, 'page', maximum=10000)
+        domain = [('company_id', '=', env.company.id), ('sat_production_key', '!=', False)]
+        orders = env['mrp.production'].search(domain, order='sat_production_date desc,id desc',
+                                              limit=50, offset=(page - 1) * 50)
+        return json_response({'rows': [batch_data(mo) for mo in orders],
+                              'count': env['mrp.production'].search_count(domain)})
+
+    @http.route('/sat/api/production/record', type='http', auth='user', methods=['POST'], csrf=True)
+    def record(self, payload=None, **kwargs):
+        require_production()
+        try:
+            data = json.loads(payload or '')
+            if not isinstance(data, dict):
+                raise ValueError()
+            key = str(UUID(data['requestKey']))
+            signature = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(',', ':'),
+                                                  allow_nan=False).encode()).hexdigest()
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return failure('Invalid production request.', 400)
+        env = request.env
+        orders = env['mrp.production']
+        previous = orders.search([('company_id', '=', env.company.id),
+                                  ('sat_production_key', '=', key)], limit=1)
+        if previous:
+            if previous.sat_production_hash != signature:
+                return failure('Request key already used with different data.', 409)
+            return json_response(batch_data(previous))
+        try:
+            with env.cr.savepoint():
+                mo = self._record(data, key, signature)
+                result = batch_data(mo)
+            return json_response(result)
+        except AccessError:
+            return failure('Manufacturing permission is required.', 403)
+        except (UserError, ValidationError) as exc:
+            return failure(str(exc), 400)
+        except IntegrityError as exc:
+            if exc.diag.constraint_name and 'sat_request_unique' in exc.diag.constraint_name:
+                return failure('Request is already being recorded. Retry with the same request key.', 409)
+            raise
+
+    def _record(self, data, key, signature):
+        env = request.env
+        produced = quantity(data.get('produced'), 'produced pieces', integer=True)
+        rejected = quantity(data.get('rejected'), 'rejected pieces', integer=True)
+        damaged = quantity(data.get('damaged'), 'damaged pieces', integer=True)
+        if not produced or rejected + damaged > produced:
+            raise BadRequest('Produced must be positive and losses cannot exceed production.')
+        try:
+            production_date = date.fromisoformat(data.get('date', ''))
+        except (ValueError, TypeError):
+            raise BadRequest('Invalid production date.')
+        if production_date > fields.Date.context_today(env.user):
+            raise BadRequest('Production date cannot be in the future.')
+        product, warehouse, bom = production_setup(data.get('productId'), data.get('warehouseId'))
+        employee = current_record('hr.employee.public', data.get('employeeId'), 'Employee')
+        expected = material_rows(product, bom, produced)
+        actual = data.get('materials')
+        if not isinstance(actual, dict) or set(actual) != {str(r['id']) for r in expected}:
+            raise BadRequest('Enter actual consumption for every BOM line.')
+        actual = {int(k): quantity(v, 'material consumption') for k, v in actual.items()}
+        mo = env['mrp.production'].create({
+            'company_id': env.company.id, 'product_id': product.id, 'product_qty': produced,
+            'product_uom_id': product.uom_id.id, 'bom_id': bom.id,
+            'picking_type_id': warehouse.manu_type_id.id,
+            'location_src_id': warehouse.lot_stock_id.id,
+            'location_dest_id': warehouse.sat_production_hold_id.id,
+            'sat_production_key': key, 'sat_production_hash': signature,
+            'sat_production_date': production_date, 'sat_employee_id': employee.id,
+            'sat_warehouse_id': warehouse.id, 'sat_rejected': rejected, 'sat_damaged': damaged,
+        })
+        if {m.bom_line_id.id for m in mo.move_raw_ids} != set(actual) or len(mo.move_raw_ids) != len(actual):
+            raise ValidationError('The BOM changed; reload material quantities.')
+        # Reserve actual net consumption, not the recipe estimate. Native MRP still checks BOM policy.
+        for move in mo.move_raw_ids:
+            value = actual[move.bom_line_id.id]
+            if abs(move.product_uom.round(value) - value) > 1e-8:
+                raise ValidationError('Material quantity does not match its unit precision.')
+            move.product_uom_qty = value
+        mo.action_confirm()
+        mo.action_assign()
+        for move in mo.move_raw_ids:
+            value = actual[move.bom_line_id.id]
+            if move.product_uom.compare(move.quantity, value) != 0:
+                raise ValidationError(f'Insufficient available material: {move.product_id.display_name}.')
+            move.picked = bool(value)
+        mo.qty_producing = produced
+        mo.with_context(skip_redirection=True).button_mark_done()
+        if mo.state != 'done':
+            raise ValidationError('Manufacturing requires additional native approval. Check the BOM consumption policy.')
+        if any(m.product_uom.compare(m.quantity, actual[m.bom_line_id.id]) != 0
+               for m in mo.move_raw_ids):
+            raise ValidationError('Actual material consumption did not reconcile.')
+        finished = mo.move_finished_ids.filtered(lambda m: m.state == 'done' and m.product_id == product)
+        if (sum(finished.mapped('quantity')) != produced or
+                any(ml.location_dest_id != mo.location_dest_id for ml in finished.move_line_ids)):
+            raise ValidationError('Finished production did not arrive in the holding location.')
+        for loss in (rejected, damaged):
+            if loss:
+                scrap = env['stock.scrap'].create({
+                    'company_id': env.company.id, 'product_id': product.id,
+                    'product_uom_id': product.uom_id.id, 'scrap_qty': loss,
+                    'location_id': mo.location_dest_id.id, 'origin': mo.name,
+                })
+                scrap.action_validate()
+                if scrap.state != 'done':
+                    raise ValidationError('Rejected or damaged stock could not be scrapped.')
+        return mo
+
+    @http.route('/sat/api/production/release', type='http', auth='user', methods=['POST'], csrf=True)
+    def release(self, batch_id=None, **kwargs):
+        require_production(manager=True)
+        mo = current_record('mrp.production', batch_id, 'Production batch')
+        if not mo.sat_production_key or mo.state != 'done':
+            raise NotFound('Production batch not found.')
+        if mo.sat_release_at:
+            return json_response(batch_data(mo))
+        try:
+            with request.env.cr.savepoint():
+                warehouse = mo.sat_warehouse_id
+                warehouse._sat_check_hold(mo.location_dest_id)
+                # Write the native MO first: concurrent releases conflict on the same row.
+                mo.write({'sat_release_at': fields.Datetime.now(), 'sat_release_user_id': request.env.uid})
+                good = mo.product_qty - mo.sat_rejected - mo.sat_damaged
+                if good:
+                    move = request.env['stock.move'].create({
+                        'company_id': mo.company_id.id, 'product_id': mo.product_id.id,
+                        'product_uom': mo.product_uom_id.id, 'product_uom_qty': good,
+                        'location_id': mo.location_dest_id.id, 'location_dest_id': warehouse.lot_stock_id.id,
+                        'origin': mo.name,
+                    })
+                    move._action_confirm(merge=False)
+                    move._action_assign()
+                    if move.product_uom.compare(move.quantity, good) != 0:
+                        raise ValidationError('Not enough unreserved stock in production holding.')
+                    move.picked = True
+                    move._action_done(cancel_backorder=True)
+                    if move.state != 'done' or move.product_uom.compare(move.quantity, good) != 0:
+                        raise ValidationError('Release did not reconcile.')
+                    mo.sat_release_move_id = move
+                result = batch_data(mo)
+            return json_response(result)
+        except AccessError:
+            return failure('Manufacturing manager permission is required.', 403)
+        except (UserError, ValidationError) as exc:
+            return failure(str(exc), 400)
