@@ -4,7 +4,7 @@ Repository: https://github.com/Saturdaydev-global/Saturday-os. Always use the Re
 
 Read docs/HANDOFF.md, docs/PRODUCT.md and docs/ACCEPTANCE.md, then inspect the current branch, open issues and real tests before editing. The repository is the source of truth, not a previous chat. Target first factory release: 2026-12-11 (Asia/Colombo).
 
-For a new chat with no named role, follow [docs/RESUME.md](docs/RESUME.md) to select the next actionable task from live repository evidence. Do not require the owner to recover an old chat.
+The owner manually activates the nine specialist agents. Main-chat lead follows [docs/LEAD.md](docs/LEAD.md) and [docs/RELEASE-11.md](docs/RELEASE-11.md), creates scoped GitHub tasks and supplies exact activation prompts. A role-free `Continue Saturday OS` is the lead role unless the owner explicitly requests a worker. Workers follow RESUME.md for safe recovery. Do not require old chats.
 
 ## Engineering rules
 - Reuse Odoo Community's native stock, manufacturing, order, accounting, purchase and HR workflows. Extend with the smallest addon/controller needed; never write to Odoo tables directly or invent a second ledger. Check upstream APIs at the pinned release before invoking them. Keep one PostgreSQL authority per deployment.

@@ -1,6 +1,6 @@
 # Resume Saturday OS
 
-The owner can open any new project chat and say **Continue Saturday OS.** No role, old chat, or repeated brief is required.
+The owner now prefers lead-directed task dispatch. **Continue Saturday OS** without a role starts the lead role: read LEAD.md and RELEASE-11.md, inspect actual repository state and supply precise agent activation prompts. An explicitly assigned worker follows the issue and current workstream handoff; the recovery steps below apply when a worker needs safe task selection. No old chat is required.
 
 ## Discover and choose work
 

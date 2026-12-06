@@ -42,3 +42,7 @@ Priority: Stock Finder plus receipts/production/sales/billing, then attendance, 
 ## Fresh chats
 
 Follow [RESUME.md](RESUME.md) for role-free task selection, safe claims and recovery. Keep workstream ownership intact. Update handoffs with the next executable action and whether a new writer can take over. Do not assume older sessions have seen these rules until they read main again.
+
+## Owner-directed task dispatch
+
+Release issues and existing PRs are indexed in RELEASE-11.md. The owner activates agents with the lead's exact prompt. LEAD.md governs new requirements, task assignment and merge decisions. Follow the assigned issue before broad role-based recovery; read latest main even on older branches. No duplicate implementations or automatic chat activation.

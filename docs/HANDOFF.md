@@ -31,3 +31,7 @@ Owner requested dedicated product design/UI UX, frontend engineering, QA and ind
 ## Restart procedure
 
 New chats can start with `Continue Saturday OS.` Read [RESUME.md](RESUME.md), inspect current branch/PR/CI evidence and choose unclaimed work. Existing writers may still be active; use independent review if ownership is unclear. No source or test changes in this documentation update.
+
+## Release backlog and owner-directed dispatch — Dec 7
+
+Created release issues #9–17 for the nine agents and #18 for lead integration. See RELEASE-11.md for assignments, LEAD.md for replacement main-chat instructions. Seven existing PRs preserved; no branch rewrites. Read their actual current heads, comments and logs before integration. Workstream handoffs show partial verified progress, not release acceptance. Design reference recorded but approval pending. Public visibility verified via get_repo; earlier private wording is historical, do not commit private data. No application code or test changes in this coordination commit. Next: owner activates assigned tasks, lead verifies current PRs and resolves shared integration/CI blockers.
