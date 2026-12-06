@@ -1,0 +1,7 @@
+<odoo>
+    <record id="utility_account_company_rule" model="ir.rule">
+        <field name="name">Utility accounts: allowed companies</field>
+        <field name="model_id" ref="model_saturday_utility_account"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+</odoo>
