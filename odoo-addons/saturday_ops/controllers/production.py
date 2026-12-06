@@ -2,10 +2,10 @@ import hashlib
 import json
 import math
 from datetime import date
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from psycopg2 import IntegrityError
-from odoo import fields, http
+from odoo import Command, fields, http
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.http import request
 from werkzeug.exceptions import BadRequest, Forbidden, NotFound
@@ -44,8 +44,8 @@ def production_setup(product_id, warehouse_id):
     env = request.env
     product = current_record('product.product', product_id, 'Product', shared=True)
     warehouse = current_record('stock.warehouse', warehouse_id, 'Warehouse')
-    if not product.is_storable or not product.sale_ok or product.tracking != 'none':
-        raise ValidationError('Select an untracked, stockable sale product.')
+    if not product.is_storable or not product.sale_ok or product.tracking != 'lot':
+        raise ValidationError('Select a stockable sale product configured for lot tracking.')
     if product.uom_id != env.ref('uom.product_uom_unit'):
         raise ValidationError('Finished products must use the native Units stock unit (one piece per unit).')
     if warehouse.manufacture_steps != 'mrp_one_step' or not warehouse.manu_type_id:
@@ -78,6 +78,7 @@ def batch_data(mo):
         ('id', '=', mo.sat_employee_id.id), ('company_id', '=', mo.company_id.id)], limit=1)
     return {'id': mo.id, 'name': mo.name, 'date': str(mo.sat_production_date),
             'product': mo.product_id.display_name, 'employee': employee.name or '',
+            'lot': mo.sat_batch_lot_id.name or '',
             'warehouse': mo.sat_warehouse_id.name, 'produced': mo.product_qty,
             'rejected': mo.sat_rejected, 'damaged': mo.sat_damaged,
             'saleable': mo.product_qty - mo.sat_rejected - mo.sat_damaged if mo.sat_release_at else 0,
@@ -184,12 +185,19 @@ class SaturdayProduction(http.Controller):
         if not isinstance(actual, dict) or set(actual) != {str(r['id']) for r in expected}:
             raise BadRequest('Enter actual consumption for every BOM line.')
         actual = {int(k): quantity(v, 'material consumption') for k, v in actual.items()}
+        # Generate a fresh native lot in the same transaction as the MO.
+        # Use a fresh name even on racing duplicate requests; the MO key decides
+        # which transaction wins and the losing lot rolls back.
+        lot = env['stock.lot'].create({
+            'name': f'SAT-{uuid4().hex}', 'product_id': product.id, 'company_id': env.company.id,
+        })
         mo = env['mrp.production']._sat_create_batch({
             'company_id': env.company.id, 'product_id': product.id, 'product_qty': produced,
             'product_uom_id': product.uom_id.id, 'bom_id': bom.id,
             'picking_type_id': warehouse.manu_type_id.id,
             'location_src_id': warehouse.lot_stock_id.id,
             'location_dest_id': warehouse.sat_production_hold_id.id,
+            'lot_producing_ids': [Command.set(lot.ids)], 'sat_batch_lot_id': lot.id,
             'sat_production_key': key, 'sat_production_hash': signature,
             'sat_production_date': production_date, 'sat_employee_id': employee.id,
             'sat_warehouse_id': warehouse.id, 'sat_rejected': rejected, 'sat_damaged': damaged,
@@ -218,10 +226,23 @@ class SaturdayProduction(http.Controller):
             raise ValidationError('Actual material consumption did not reconcile.')
         finished = mo.move_finished_ids.filtered(lambda m: m.state == 'done' and m.product_id == product)
         if (sum(finished.mapped('quantity')) != produced or
-                any(ml.location_dest_id != mo.location_dest_id for ml in finished.move_line_ids)):
+                any(ml.location_dest_id != mo.location_dest_id or ml.lot_id != lot
+                    for ml in finished.move_line_ids)):
             raise ValidationError('Finished production did not arrive in the holding location.')
+        self._require_batch_stock(mo, produced)
         self._scrap(mo, rejected, damaged)
+        self._require_batch_stock(mo, produced - rejected - damaged)
         return mo
+
+    def _require_batch_stock(self, mo, expected):
+        lot = mo.sat_batch_lot_id
+        if (not lot or lot.product_id != mo.product_id or lot.company_id != mo.company_id
+                or mo.product_id.tracking != 'lot' or mo.lot_producing_ids != lot):
+            raise ValidationError('Batch lot is missing or inconsistent. Reconcile in Management before release.')
+        available = request.env['stock.quant']._get_available_quantity(
+            mo.product_id, mo.location_dest_id, lot_id=lot, strict=True)
+        if mo.product_uom_id.compare(available, expected) != 0:
+            raise ValidationError('Batch holding stock does not reconcile. Check this lot before release.')
 
     def _scrap(self, mo, rejected, damaged):
         for loss in (rejected, damaged):
@@ -230,6 +251,7 @@ class SaturdayProduction(http.Controller):
                     'company_id': mo.company_id.id, 'product_id': mo.product_id.id,
                     'product_uom_id': mo.product_uom_id.id, 'scrap_qty': loss,
                     'location_id': mo.location_dest_id.id, 'origin': mo.name,
+                    'lot_id': mo.sat_batch_lot_id.id,
                 })
                 scrap.action_validate()
                 if scrap.state != 'done':
@@ -258,7 +280,8 @@ class SaturdayProduction(http.Controller):
                 warehouse = mo.sat_warehouse_id
                 warehouse._sat_check_hold(mo.location_dest_id)
                 # Write the native MO first: concurrent releases conflict on the same row.
-                good = mo.product_qty - mo.sat_rejected - mo.sat_damaged - rejected - damaged
+                held = mo.product_qty - mo.sat_rejected - mo.sat_damaged
+                good = held - rejected - damaged
                 if good < 0:
                     raise ValidationError('Additional losses cannot exceed held pieces.')
                 mo._sat_write_release({
@@ -266,18 +289,26 @@ class SaturdayProduction(http.Controller):
                     'sat_release_rejected': rejected, 'sat_release_damaged': damaged,
                     'sat_rejected': mo.sat_rejected + rejected, 'sat_damaged': mo.sat_damaged + damaged,
                 })
+                self._require_batch_stock(mo, held)
                 self._scrap(mo, rejected, damaged)
+                self._require_batch_stock(mo, good)
                 if good:
                     move = request.env['stock.move'].create({
                         'company_id': mo.company_id.id, 'product_id': mo.product_id.id,
                         'product_uom': mo.product_uom_id.id, 'product_uom_qty': good,
                         'location_id': mo.location_dest_id.id, 'location_dest_id': warehouse.lot_stock_id.id,
                         'origin': mo.name,
+                        'move_orig_ids': [Command.set(mo.move_finished_ids.filtered(
+                            lambda m: m.state == 'done' and m.product_id == mo.product_id).ids)],
                     })
                     move._action_confirm(merge=False)
+                    # Native chained assignment restricts the reservation to
+                    # the finished move's lot/location, not the variant pool.
                     move._action_assign()
-                    if move.product_uom.compare(move.quantity, good) != 0:
-                        raise ValidationError('Not enough unreserved stock in production holding.')
+                    if (move.product_uom.compare(move.quantity, good) != 0
+                            or any(ml.lot_id != mo.sat_batch_lot_id or ml.location_id != mo.location_dest_id
+                                   for ml in move.move_line_ids)):
+                        raise ValidationError('Not enough unreserved stock in this production lot.')
                     move.picked = True
                     move._action_done(cancel_backorder=True)
                     if move.state != 'done' or move.product_uom.compare(move.quantity, good) != 0:
@@ -285,7 +316,10 @@ class SaturdayProduction(http.Controller):
                     if any(str(warehouse.lot_stock_id.id) not in ml.location_dest_id.parent_path.split('/')
                            for ml in move.move_line_ids):
                         raise ValidationError('Release must arrive in saleable stock.')
+                    if any(ml.lot_id != mo.sat_batch_lot_id for ml in move.move_line_ids):
+                        raise ValidationError('Release must preserve the batch lot.')
                     mo._sat_write_release({'sat_release_move_id': move.id})
+                self._require_batch_stock(mo, 0)
                 result = batch_data(mo)
             return json_response(result)
         except AccessError:

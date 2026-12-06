@@ -40,6 +40,9 @@ class MrpProduction(models.Model):
     sat_release_at = fields.Datetime(copy=False)
     sat_release_user_id = fields.Many2one('res.users', copy=False)
     sat_release_move_id = fields.Many2one('stock.move', copy=False, check_company=True)
+    sat_batch_lot_id = fields.Many2one('stock.lot', copy=False, check_company=True, ondelete='restrict', index=True)
+
+    _sat_batch_lot_unique = models.Constraint('UNIQUE(sat_batch_lot_id)', 'A production lot belongs to one batch.')
 
     _sat_request_unique = models.Constraint(
         'UNIQUE(company_id, sat_production_key)', 'Production request already recorded.')
@@ -48,7 +51,20 @@ class MrpProduction(models.Model):
     def create(self, vals_list):
         if any(any(key.startswith('sat_') for key in vals) for vals in vals_list):
             raise AccessError('Use the production entry to record a batch.')
-        return super().create(vals_list)
+        # ORM defaults are applied after this override. Supply safe explicit
+        # values so context defaults and ir.default cannot forge a batch.
+        return super().create([dict(vals, **self._sat_empty_metadata()) for vals in vals_list])
+
+    @api.model
+    def _sat_empty_metadata(self):
+        return {
+            'sat_production_key': False, 'sat_production_hash': False,
+            'sat_production_date': False, 'sat_employee_id': False,
+            'sat_warehouse_id': False, 'sat_rejected': 0, 'sat_damaged': 0,
+            'sat_release_rejected': 0, 'sat_release_damaged': 0,
+            'sat_release_at': False, 'sat_release_user_id': False,
+            'sat_release_move_id': False, 'sat_batch_lot_id': False,
+        }
 
     def write(self, vals):
         if any(key.startswith('sat_') for key in vals):
@@ -59,7 +75,7 @@ class MrpProduction(models.Model):
     def _sat_create_batch(self, vals):
         if not self.env.user.has_group('mrp.group_mrp_user'):
             raise AccessError('Manufacturing permission is required.')
-        return super().create([vals])
+        return super().create([dict(self._sat_empty_metadata(), **vals)])
 
     def _sat_write_release(self, vals):
         if not self.env.user.has_group('mrp.group_mrp_manager'):

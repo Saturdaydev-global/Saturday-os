@@ -32,7 +32,7 @@ class TestProductionApi(HttpCase):
                                        company_id=cls.company.id)
         cls.employee = env['hr.employee'].create({'name': 'Synthetic production worker', 'company_id': cls.company.id})
         cls.finished = env['product.product'].create({
-            'name': 'Synthetic paving stone', 'type': 'consu', 'is_storable': True,
+            'name': 'Synthetic paving stone', 'type': 'consu', 'is_storable': True, 'tracking': 'lot',
             'sale_ok': True, 'company_id': cls.company.id,
         })
         cls.raw = env['product.product'].create({
@@ -106,6 +106,10 @@ class TestProductionApi(HttpCase):
         self.assertEqual(self.available(self.raw, self.warehouse.lot_stock_id), 990)
         mo = self.env['mrp.production'].browse(batch['id'])
         self.assertEqual(mo.state, 'done')
+        self.assertTrue(mo.sat_batch_lot_id)
+        self.assertEqual(mo.lot_producing_ids, mo.sat_batch_lot_id)
+        self.assertEqual(mo.sat_release_move_id.move_line_ids.lot_id, mo.sat_batch_lot_id)
+        self.assertEqual(batch['lot'], mo.sat_batch_lot_id.name)
         self.assertEqual(self.env['stock.scrap'].search_count([('origin', '=', mo.name), ('state', '=', 'done')]), 1)
         self.assertEqual(mo.sat_release_move_id.state, 'done')
         history = self.url_open('/sat/api/production/history').json()
@@ -118,6 +122,7 @@ class TestProductionApi(HttpCase):
         self.assertEqual(response.status_code, 400, response.text)
         self.env.invalidate_all()
         self.assertFalse(self.env['mrp.production'].search([('sat_production_key', '=', data['requestKey'])]))
+        self.assertFalse(self.env['stock.lot'].search([('product_id', '=', self.finished.id)]))
         self.assertEqual(self.available(self.raw, self.warehouse.lot_stock_id), 2000)
         self.assertEqual(self.available(self.finished, self.hold), 0)
         data['materials'] = {str(self.bom.bom_line_ids.id): 1000}
@@ -231,3 +236,96 @@ class TestProductionApi(HttpCase):
         response = self.url_open('/sat/api/production/history')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['count'], 0)
+
+    def test_same_variant_batch_shortage_never_borrows_other_lot(self):
+        csrf = self.login(self.worker)
+        data = self.entry(produced=100, rejected=0, damaged=0,
+                          materials={str(self.bom.bom_line_ids.id): 100})
+        response = self.record(csrf, data)
+        self.assertEqual(response.status_code, 200, response.text)
+        first = response.json()
+        response = self.record(csrf, dict(data, requestKey=str(uuid4())))
+        self.assertEqual(response.status_code, 200, response.text)
+        second = response.json()
+        self.env.invalidate_all()
+        a, b = self.env['mrp.production'].browse([first['id'], second['id']])
+        self.assertNotEqual(a.sat_batch_lot_id, b.sat_batch_lot_id)
+
+        # A native stock loss in A must not be made good by B's curing stock.
+        loss = self.env['stock.scrap'].create({
+            'product_id': self.finished.id, 'company_id': self.company.id,
+            'product_uom_id': self.finished.uom_id.id, 'scrap_qty': 30,
+            'location_id': self.hold.id, 'lot_id': a.sat_batch_lot_id.id,
+        })
+        loss.action_validate()
+        self.assertEqual(loss.state, 'done')
+        csrf = self.login(self.manager)
+        self.assertEqual(self.release(csrf, a.id).status_code, 400)
+        self.assertEqual(self.release(csrf, a.id, rejected=20).status_code, 400)
+        self.assertEqual(self.release(csrf, a.id, rejected=100).status_code, 400)
+        self.env.invalidate_all()
+        self.assertFalse(a.sat_release_at)
+        self.assertFalse(a.sat_release_move_id)
+        self.assertEqual(a.sat_rejected, 0)
+        self.assertEqual(self.available(self.finished, self.warehouse.lot_stock_id), 0)
+        self.assertEqual(self.lot_available(a.sat_batch_lot_id, self.hold), 70)
+        self.assertEqual(self.lot_available(b.sat_batch_lot_id, self.hold), 100)
+        response = self.release(csrf, b.id, damaged=10)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['saleable'], 90)
+        self.assertEqual(self.release(csrf, b.id, damaged=10).status_code, 200)
+        self.assertEqual(self.lot_available(a.sat_batch_lot_id, self.hold), 70)
+        self.assertEqual(self.lot_available(b.sat_batch_lot_id, self.hold), 0)
+        self.assertEqual(self.lot_available(a.sat_batch_lot_id, self.warehouse.lot_stock_id), 0)
+        self.assertEqual(self.lot_available(b.sat_batch_lot_id, self.warehouse.lot_stock_id), 90)
+        self.assertEqual(self.available(self.raw, self.warehouse.lot_stock_id), 1800)
+
+    def lot_available(self, lot, location):
+        self.env.invalidate_all()
+        return self.env['stock.quant']._get_available_quantity(
+            self.finished, location, lot_id=lot, strict=True)
+
+    def test_native_rpc_defaults_cannot_forge_production_metadata(self):
+        csrf = self.login(self.worker)
+        data = self.entry()
+        fake_lot = self.env['stock.lot'].create({
+            'name': 'Synthetic spoof lot', 'product_id': self.finished.id, 'company_id': self.company.id,
+        })
+        fake = {
+            'sat_production_key': data['requestKey'], 'sat_production_hash': 'forged',
+            'sat_production_date': str(fields.Date.today()), 'sat_employee_id': self.employee.id,
+            'sat_warehouse_id': self.warehouse.id, 'sat_rejected': 25, 'sat_damaged': 2,
+            'sat_release_rejected': 3, 'sat_release_damaged': 4,
+            'sat_release_at': '2026-01-01 00:00:00', 'sat_release_user_id': self.manager.id,
+            'sat_batch_lot_id': fake_lot.id,
+        }
+        for name, value in fake.items():
+            self.env['ir.default'].set('mrp.production', name, value, user_id=self.worker.id)
+        native_vals = {
+            'product_id': self.finished.id, 'product_qty': 1, 'bom_id': self.bom.id,
+            'company_id': self.company.id, 'picking_type_id': self.warehouse.manu_type_id.id,
+        }
+        for defaults in ({'default_' + k: v for k, v in fake.items()}, {}):
+            response = self.url_open('/web/dataset/call_kw/mrp.production/create', json=self.build_rpc_payload({
+                'model': 'mrp.production', 'method': 'create', 'args': [native_vals],
+                'kwargs': {'context': defaults},
+            }))
+            result = response.json()
+            self.assertNotIn('error', result, result)
+            self.env.invalidate_all()
+            mo = self.env['mrp.production'].browse(result['result'])
+            for name in fake:
+                self.assertFalse(mo[name], name)
+        self.assertEqual(self.url_open('/sat/api/production/history').json()['count'], 0)
+        response = self.record(csrf, data)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.env.invalidate_all()
+        mo = self.env['mrp.production'].browse(response.json()['id'])
+        self.assertFalse(mo.sat_release_at)
+        self.assertFalse(mo.sat_release_user_id)
+        self.assertEqual(mo.sat_release_rejected, 0)
+        self.assertEqual(mo.sat_release_damaged, 0)
+        self.assertNotEqual(mo.sat_batch_lot_id, fake_lot)
+        with self.assertRaises(AccessError):
+            mo.with_user(self.worker).write({'sat_batch_lot_id': fake_lot.id})
+        self.assertEqual(self.url_open('/sat/api/production/history').json()['count'], 1)

@@ -5,7 +5,7 @@ import {stockQuery} from '../../domain';
 interface Options {csrf:string; canRelease:boolean; companyId:number; userId:number; employees:Named[]}
 interface Material extends Named {unit:string; expected:number}
 interface Batch {
- id:number; name:string; date:string; product:string; employee:string; warehouse:string;
+ id:number; name:string; date:string; product:string; employee:string; warehouse:string; lot:string;
  produced:number; rejected:number; damaged:number; saleable:number; released:boolean;
  materials:{name:string; unit:string; quantity:number}[];
 }
@@ -175,7 +175,7 @@ export function Production(){
  </form>}
  <section style={{marginTop:32}}><h2>Production history</h2>
  {!history?<p role="status">Loading history…</p>:<><div className="table-wrap"><table><thead><tr><th>Batch / date</th><th>Product / warehouse</th><th>Employee</th><th>Produced</th><th>Rejected</th><th>Damaged</th><th>Released</th><th>Materials</th><th>Quality</th></tr></thead><tbody>
- {history.rows.map(r=><tr key={r.id}><td>{r.name}<br/>{r.date}</td><td>{r.product}<br/>{r.warehouse}</td><td>{r.employee}</td><td>{r.produced}</td><td>{r.rejected}</td><td>{r.damaged}</td><td>{r.saleable}</td><td>{r.materials.map((m,i)=><div key={i}>{m.name}: {m.quantity} {m.unit}</div>)}</td><td>{r.released?'Released':options?.canRelease?<form onSubmit={e=>{e.preventDefault();void release(r.id)}} style={{display:'grid',gap:6}}>
+ {history.rows.map(r=><tr key={r.id}><td>{r.name}<br/>{r.date}{r.lot&&<div className="small" style={{whiteSpace:'normal',overflowWrap:'anywhere',maxWidth:200}}>Lot: {r.lot}</div>}</td><td>{r.product}<br/>{r.warehouse}</td><td>{r.employee}</td><td>{r.produced}</td><td>{r.rejected}</td><td>{r.damaged}</td><td>{r.saleable}</td><td>{r.materials.map((m,i)=><div key={i}>{m.name}: {m.quantity} {m.unit}</div>)}</td><td>{r.released?'Released':options?.canRelease?<form onSubmit={e=>{e.preventDefault();void release(r.id)}} style={{display:'grid',gap:6}}>
  <label className="small">Extra rejected<input aria-label={`Extra rejected for ${r.name}`} type="number" min="0" step="1" required disabled={busy} value={quality[r.id]?.rejected??'0'} onChange={e=>setQuality(old=>({...old,[r.id]:{rejected:e.target.value,damaged:old[r.id]?.damaged??'0'}}))}/></label>
  <label className="small">Extra damaged<input aria-label={`Extra damaged for ${r.name}`} type="number" min="0" step="1" required disabled={busy} value={quality[r.id]?.damaged??'0'} onChange={e=>setQuality(old=>({...old,[r.id]:{damaged:e.target.value,rejected:old[r.id]?.rejected??'0'}}))}/></label>
  <button className="secondary" disabled={busy} type="submit">Release quality</button></form>:'On hold'}</td></tr>)}
