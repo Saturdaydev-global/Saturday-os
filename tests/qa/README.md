@@ -1,6 +1,6 @@
 # Independent QA against real Odoo
 
-Use an isolated disposable Docker Compose project on a machine with Docker and Python Playwright. Never point these commands at staging or production data. The existing compose binds port 8069; ensure no other service is running there. The QA fixture creates real synthetic users, product variants, companies and quants. The archived variant is an absent combination; native attribute exclusion configuration and true sales reservation still require separate tests.
+Use an isolated disposable Docker Compose project on a machine with Docker and Python Playwright. Never point these commands at staging or production data. The existing compose binds port 8069; ensure no other service is running there. The QA fixture creates synthetic users, variants, companies, quants and an assigned native delivery reservation. The archived variant is an absent combination; native attribute exclusion configuration and sale order reservation are covered separately.
 
 From the repository root, with a random test-only DB_PASSWORD and SAT_QA_PASSWORD exported in the shell (at least 16 characters for the latter):
 
@@ -15,10 +15,10 @@ tail -n 1 /tmp/saturday-qa-seed.log > /tmp/saturday-qa-fixture.json
 export SAT_QA_FIXTURE=/tmp/saturday-qa-fixture.json
 docker compose up -d odoo
 python -m playwright install chromium
-python tests/e2e/test_stock.py
+python -m unittest discover -s tests/e2e -p 'test_*.py' -v
 ```
 
-Wait for the local Odoo login page to respond before executing the test command. Install Python Playwright in an isolated environment; the release engineer owns pinning the dependency and CI setup. Existing Chromium can be selected via SAT_QA_CHROMIUM. The script fails if fixtures or credentials are missing; it does not silently skip tests. The suite does not intercept API calls or replace responses. The offline test deliberately requires proactive stale-stock warning, not just a failed refresh.
+Wait for the local Odoo login page to respond before executing the test command. Install Python Playwright in an isolated environment; the release engineer owns pinning the dependency and CI setup. Existing Chromium can be selected via SAT_QA_CHROMIUM. The script fails if fixtures or credentials are missing; it does not silently skip tests. The suite does not intercept API calls or replace responses. The in-page offline test requires proactive stale-stock warning, not just a failed refresh. The service-worker navigation test stops and restarts only the explicitly disposable local Compose project; Chromium page-only offline emulation does not reliably disconnect the service worker itself. The script requires the exact project name and local origin above.
 
 Cleanup the disposable project only: `docker compose down -v`. Do not run this command against a project containing client data. Keep fixture JSON, logs, and passwords outside the repository.
 

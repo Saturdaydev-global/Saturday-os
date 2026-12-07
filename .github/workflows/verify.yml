@@ -77,7 +77,9 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Browser smoke test
         if: ${{ !cancelled() && steps.browser_install.outcome == 'success' }}
-        run: python deployment/browser_smoke.py
+        env:
+          SAT_QA_DISPOSABLE: '1'
+        run: python -m deployment.browser_smoke
       - name: Obtain independent QA suite if not yet merged
         if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.browser_install.outcome == 'success' && hashFiles('tests/e2e/test_stock.py') == '' }}
         uses: actions/checkout@v4

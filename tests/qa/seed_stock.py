@@ -58,10 +58,30 @@ excluded = variant(sizes[1], colours[1])
 red.default_code = "QA-RED-100"
 zero.default_code = "QA-RED-ZERO"
 excluded.active = False
-# Same native quant helpers used by the existing Odoo HTTP fixture.
-# This establishes the read-only baseline, not proof of order reservation.
+# A persisted reservation needs a real move line; the inventory scheduler
+# reconciles orphan reserved quants, unlike a transactional HttpCase.
 env["stock.quant"]._update_available_quantity(red, warehouse.lot_stock_id, 100)
-env["stock.quant"]._update_reserved_quantity(red, warehouse.lot_stock_id, 25)
+destination = warehouse.out_type_id.default_location_dest_id
+assert destination and destination != warehouse.lot_stock_id
+picking = env["stock.picking"].create({
+    "picking_type_id": warehouse.out_type_id.id,
+    "company_id": company.id,
+    "location_id": warehouse.lot_stock_id.id,
+    "location_dest_id": destination.id,
+    "move_ids": [Command.create({
+        "product_id": red.id,
+        "product_uom": red.uom_id.id,
+        "product_uom_qty": 25,
+        "location_id": warehouse.lot_stock_id.id,
+        "location_dest_id": destination.id,
+        "company_id": company.id,
+    })],
+})
+picking.action_confirm()
+picking.action_assign()
+assert picking.state == "assigned" and picking.move_ids.quantity == 25
+stock = red.with_context(location=warehouse.lot_stock_id.id)
+assert (stock.qty_available, stock.free_qty) == (100, 75)
 
 foreign = env["res.company"].create({"name": "QA Foreign Company"})
 foreign_template = env["product.template"].with_company(foreign).create({

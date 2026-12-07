@@ -9,6 +9,8 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
+from deployment.qa_server import unavailable_server
+
 
 class StockAcceptance(unittest.TestCase):
     @classmethod
@@ -118,6 +120,8 @@ class StockAcceptance(unittest.TestCase):
         context = self.context("qa_stock")
         page = self.open_stock(context)
         quantity = page.get_by_label("Required quantity")
+        page.get_by_role("combobox", name="Warehouse", exact=True).select_option(str(self.fixture["warehouse"]))
+        expect(page.get_by_text("Available stock", exact=True)).to_be_visible()
         for value, message in [("75", "Enough stock"), ("76", "Not enough stock")]:
             quantity.fill(value)
             expect(page.get_by_text(message, exact=True)).to_be_visible()
@@ -196,10 +200,10 @@ class StockAcceptance(unittest.TestCase):
         page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=15000)
         manifest = page.locator('link[rel="manifest"]')
         expect(manifest).to_have_count(1)
-        context.set_offline(True)
-        page.reload()
-        expect(page.get_by_role("heading", name="No connection")).to_be_visible()
-        context.set_offline(False)
+        with unavailable_server(self.url):
+            page.reload()
+            expect(page.get_by_role("heading", name="No connection")).to_be_visible()
+            expect(page.get_by_text("Available stock", exact=True)).to_have_count(0)
         page.get_by_role("button", name="Try again").click()
         expect(page.get_by_role("heading", name="Stock finder")).to_be_visible()
 
