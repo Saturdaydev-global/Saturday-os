@@ -19,6 +19,7 @@ assert warehouse
 for login, groups in [
     ("qa_stock", "base.group_user,stock.group_stock_user"),
     ("qa_denied", "base.group_user"),
+    ("qa_receiving", "base.group_user,stock.group_stock_user,purchase.group_purchase_user"),
 ]:
     user = new_test_user(env, login=login, groups=groups, company_id=company.id)
     user.write({"password": password})
@@ -95,8 +96,29 @@ if not foreign_warehouse:
         "name": "QA Foreign Warehouse", "code": "QAF", "company_id": foreign.id,
     })
 assert foreign_warehouse.company_id == foreign and foreign_warehouse.lot_stock_id
+currency = env.ref("base.LKR")
+currency.active = True
+raw = env["product.product"].create({
+    "name": "QA Receiving Dolomite", "type": "consu", "is_storable": True,
+    "purchase_ok": True, "sale_ok": False, "sat_raw_material": True, "company_id": company.id,
+})
+supplier = env["res.partner"].create({"name": "QA Receiving Supplier"})
+employee = env["hr.employee"].create({"name": "QA Receiving Employee", "company_id": company.id})
+warehouse.in_type_id.create_backorder = "ask"
+receipt_ids = []
+for _ in range(2):
+    purchase = env["purchase.order"].create({
+        "partner_id": supplier.id, "currency_id": currency.id, "picking_type_id": warehouse.in_type_id.id,
+        "order_line": [Command.create({
+            "product_id": raw.id, "product_qty": 10, "product_uom_id": raw.uom_id.id,
+            "price_unit": 10, "date_planned": "2026-12-07 00:00:00",
+        })],
+    })
+    purchase.button_confirm()
+    receipt_ids.append(purchase.picking_ids.id)
 env.cr.commit()
 print(json.dumps({
+    "receipts": receipt_ids, "receiver": employee.id, "receiving_raw": raw.id,
     "template": template.id, "warehouse": warehouse.id, "variant": red.id,
     "small": sizes[0].id, "large": sizes[1].id, "red": colours[0].id,
     "black": colours[1].id, "type": kinds[0].id,
