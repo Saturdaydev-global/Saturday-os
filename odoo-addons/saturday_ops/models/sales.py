@@ -31,14 +31,26 @@ class SaleOrder(models.Model):
 
     sat_sale_key = fields.Char(copy=False, readonly=True, index=True)
     sat_sale_hash = fields.Char(copy=False, readonly=True)
+    sat_correction_key = fields.Char(copy=False, readonly=True, index=True)
+    sat_correction_hash = fields.Char(copy=False, readonly=True)
+    sat_credit_note_id = fields.Many2one('account.move', copy=False, readonly=True, check_company=True, ondelete='restrict')
+    sat_return_done = fields.Boolean(copy=False, readonly=True)
+    _sat_correction_unique = models.Constraint(
+        'UNIQUE(company_id, sat_correction_key)', 'This correction request already exists.')
     _sat_sale_key_unique = models.Constraint(
         'UNIQUE(company_id, sat_sale_key)', 'This bill request already exists.')
 
     @api.model_create_multi
     def create(self, vals_list):
-        return super().create(unkeyed_values(self, vals_list))
+        metadata = {'sat_correction_key': False, 'sat_correction_hash': False,
+                    'sat_credit_note_id': False, 'sat_return_done': False}
+        if any(metadata.keys() & vals.keys() for vals in vals_list):
+            raise AccessError('Correction metadata is managed by Saturday OS.')
+        return super().create([dict(vals, **metadata) for vals in unkeyed_values(self, vals_list)])
 
     def write(self, vals):
+        if {'sat_correction_key', 'sat_correction_hash', 'sat_credit_note_id', 'sat_return_done'} & vals.keys():
+            raise AccessError('Correction metadata is immutable.')
         protect_write(self, vals)
         return super().write(vals)
 
@@ -52,6 +64,18 @@ class SaleOrder(models.Model):
         if self.sat_sale_key or self.sat_sale_hash:
             raise AccessError('Sales request metadata is immutable.')
         return super().write({'sat_sale_key': key, 'sat_sale_hash': fingerprint})
+
+
+    def _sat_set_correction(self, key, fingerprint, credit, returned):
+        self.ensure_one()
+        self.check_access('write')
+        if not all(self.env.user.has_group(group) for group in (
+                'sales_team.group_sale_manager', 'stock.group_stock_manager', 'account.group_account_manager')):
+            raise AccessError('Sales, stock and accounting manager permission is required.')
+        if self.sat_correction_key:
+            raise AccessError('Correction metadata is immutable.')
+        return super().write({'sat_correction_key': key, 'sat_correction_hash': fingerprint,
+                              'sat_credit_note_id': credit.id, 'sat_return_done': returned})
 
 
 class AccountPayment(models.Model):

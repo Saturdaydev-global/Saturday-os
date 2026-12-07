@@ -1,5 +1,10 @@
 # Production — 2026-12-06
 
+## Latest lead checkpoint — Dec 7
+
+#25 and #28 merged (CI 47868062573 and 47870070516). Durable exact payload and tab-close replay, native manager lot-specific post-release scrap and date history verified. #31 current head fba79ff508cd42454e40dc5d821a12ab71de4668 CI 47876059866 pending after TypeScript fix; #33 browser process restart and desktop/mobile journey CI 47875404327 pending. Native material issue/return integration, exact combined CI, wider applicable location/tracking cases and addon upgrade rehearsal still engineering work. MFG-01 not closed. See [lead handoff](../HANDOFF.md). No deployment.
+
+
 Branch: work/production; initial base 215b75ee. PR #2: https://github.com/Saturdaydev-global/Saturday-os/pull/2. Implementation commit a86c1686cb31594dac902672d5adb52505e80a66. Subsequent test/handoff commit adds coverage; inspect current PR head.
 
 Native manufacturing orders carry production date, responsible employee, request key/hash and loss/release metadata. Actual net consumption is reserved and posted through native BOM moves, rejected and damaged pieces use native scrap, and good pieces remain in an internal holding location until a manufacturing manager releases them using a native stock move. No separate inventory ledger. The API uses native session CSRF, current company, MRP groups, one transaction, unique company/request key and a same-MO write for release serialization. Production metadata is not directly editable through public ORM methods.
@@ -28,3 +33,12 @@ Main f5ce8deb (run 47783722984) verified 23 frontend, 38 native and 9 browser/AP
 
 ## Dec 7 lead integration — follow-up verification
 PR #21 head 528a51537a5dd5f8e3e5536157554d9c9b33a0e6 verified Linux/Windows run 47820640525 (23 frontend, 38 native, 10 browser/API; session revocation) and merged at 7fe8aa9442e5f723afd0fa6143bb21d6b7c38006. PR #22 head 37aff6253eaae90d56d74b0c6bfa375c4360ffe3 verified Linux/Windows run 47820839300 (vendor payment contention and replay) and merged at 57e9ffed61fef48b67a165fba5e9f9f4836aa5f4. PR #23 exact production fix d8ba3327de01720872413c15f932e5df437964f9 passed Linux job 146647219931 in run 47824448729: 23 frontend, 38 native, 9 browser/API, committed factory journey, independent sales and employee checks, PDF and restore. Fresh audit: received 2000, consumed 1010+700, raw 290, produced 1000, scrapped 25, released/dispatched 975, second batch 700 held, one vendor bill, one customer invoice, four payments. Native lock contention and exact-key replay regression passed. Combined workflow retains both factory and vendor steps and all evidence logs; exact combined rerun required before merge. Owner UAT, private configuration, actual device/signing and launch gates remain. No deployment.
+
+
+## Dec 7 production recovery follow-up
+
+Branch `work/dec7-production-recovery` from main `f454459`. Replaces tab-only pending production entry with scoped localStorage and Web Locks, preserves exact payload on ambiguous responses, binds successful and definite initial rollback receipts to request key and authenticated scope, and migrates legacy tab entries conservatively. Added unit, native HTTP and browser close/reopen retry checks. Exact CI pending; no claim of verification yet. Storage remains browser-profile local and is not an offline queue. Post-release damage, material issue/return and complete daily production reporting remain outstanding.
+
+### December 7 follow-up — released batch damage and daily production history
+
+Manager-only native stock scrap of unreserved, unpackaged, unowned pieces in the original batch lot at the warehouse stock root. Native scrap has protected request metadata and unique key, same-transaction MO damage total, product/quant locks, rollback and replay. The shared scoped production intent supports damage requests. Date-filtered batch history shows net good pieces (not current availability). Native regression checks lot, replay, role, quantity and daily filter. This deliberately does not claim child-location/package workflows or material issue/return; full browser/operator verification remains. Addon upgrade is required for new scrap metadata; back up/restore and verify upgrade on a disposable database before release.
