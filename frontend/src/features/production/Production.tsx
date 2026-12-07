@@ -48,6 +48,8 @@ export function Production(){
  const [error,setError]=useState('');
  const [message,setMessage]=useState('');
  const [page,setPage]=useState(1);
+ const [reportDay,setReportDay]=useState('');
+ const [damageQty,setDamageQty]=useState<Record<number,string>>({});
  const [variantPage,setVariantPage]=useState(1);
  const [history,setHistory]=useState<{rows:Batch[];count:number}>();
  const [refresh,setRefresh]=useState(0);
@@ -62,11 +64,11 @@ export function Production(){
  useEffect(()=>{
   const c=new AbortController();
   setHistory(undefined);
-  get<{rows:Batch[];count:number}>(`/sat/api/production/history?page=${page}`,c.signal)
+  get<{rows:Batch[];count:number}>('/sat/api/production/history?'+new URLSearchParams({page:String(page),day:reportDay}),c.signal)
    .then(r=>{if(!c.signal.aborted)setHistory(r)})
    .catch(e=>{if(!c.signal.aborted)setError(e.message)});
   return ()=>c.abort();
- },[page,refresh]);
+ },[page,refresh,reportDay]);
  useEffect(()=>{
   setAttributes([]);setFilters({});setVariants(undefined);setProduct(0);setVariantPage(1);
   if(!template)return;
@@ -158,7 +160,8 @@ export function Production(){
      const row=await executePending(localStorage,requestScope,entry,
       ()=>sendEntry(entry,options.csrf,requestScope),()=>setPending(entry));
      setPending(undefined);
-     setMessage(`Batch ${row.name} recorded. Check its quality status in history.`);
+     setMessage(entry.kind==='damage'?`Damage recorded for ${row.name}.`:`Batch ${row.name} recorded. Check its quality status in history.`);
+     if(entry.kind==='damage')setDamageQty(old=>({...old,[entry.batchId]:''}));
      setProduced('');setRejected('0');setDamaged('0');setPage(1);setRefresh(n=>n+1);
     }catch(e){
      setPending(loadPending(localStorage,requestScope));
@@ -168,6 +171,13 @@ export function Production(){
   }catch{
    setIntentReady(false);setIntentError('Could not safely save or resolve the production entry. Refresh before continuing.');
   }finally{writing.current=false;setBusy(false)}
+ }
+ function recordDamage(batchId:number){
+  if(!options?.canRelease||pending||!intentReady||!globalThis.crypto?.randomUUID)return;
+  const quantity=Number(damageQty[batchId]);
+  if(!Number.isSafeInteger(quantity)||quantity<=0){setError('Enter positive whole damaged pieces.');return}
+  if(!confirm('Record this damage against the released batch lot?'))return;
+  void submit({kind:'damage',requestKey:crypto.randomUUID(),companyId:options.companyId,userId:options.userId,batchId,quantity});
  }
  function record(e:FormEvent){
   e.preventDefault();
@@ -193,7 +203,7 @@ export function Production(){
  </aside><main><header><h1>Production</h1><button className="secondary" onClick={()=>setRefresh(n=>n+1)}>Refresh history</button></header>
  {error&&<p className="error" role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
  {intentError&&<p role="alert" className="error">{intentError}</p>}
- {pending&&<section><p>A previous entry for {pending.produced} pieces on {pending.date} is not confirmed. Retry the same request before entering another batch.</p>
+ {pending&&<section><p>A previous {pending.kind==='damage'?'damage request':`entry for ${pending.produced} pieces on ${pending.date}`} is not confirmed. Retry the same request before entering another batch.</p>
   <button className="secondary" disabled={busy||!options||!intentReady} onClick={()=>void submit(pending)}>Retry entry</button>
   <p className="small">The exact entry is kept on this browser profile after refresh or closing a tab. Retry it before entering another batch.</p></section>}
  {!catalog||!options?<p>Production access or configuration is unavailable.</p>:<form onSubmit={record}>
@@ -216,9 +226,10 @@ export function Production(){
    <button className="secondary" disabled={!ready||!employee||busy} type="submit">Record production</button>
   </fieldset>
  </form>}
- <section style={{marginTop:32}}><h2>Production history</h2>
- {!history?<p role="status">Loading history…</p>:<><div className="table-wrap"><table><thead><tr><th>Batch / date</th><th>Product / warehouse</th><th>Employee</th><th>Produced</th><th>Rejected</th><th>Damaged</th><th>Released</th><th>Materials</th><th>Quality</th></tr></thead><tbody>
- {history.rows.map(r=><tr key={r.id}><td>{r.name}<br/>{r.date}{r.lot&&<div className="small" style={{whiteSpace:'normal',overflowWrap:'anywhere',maxWidth:200}}>Lot: {r.lot}</div>}</td><td>{r.product}<br/>{r.warehouse}</td><td>{r.employee}</td><td>{r.produced}</td><td>{r.rejected}</td><td>{r.damaged}</td><td>{r.saleable}</td><td>{r.materials.map((m,i)=><div key={i}>{m.name}: {m.quantity} {m.unit}</div>)}</td><td>{r.released?'Released':options?.canRelease?<form onSubmit={e=>{e.preventDefault();void release(r.id)}} style={{display:'grid',gap:6}}>
+ <section style={{marginTop:32}}><h2>Production history / daily report</h2>
+ <label>Production report date<input type="date" value={reportDay} onChange={e=>{setHistory(undefined);setReportDay(e.target.value);setPage(1)}}/></label>
+ {!history?<p role="status">Loading history…</p>:<><div className="table-wrap"><table><thead><tr><th>Batch / date</th><th>Product / warehouse</th><th>Employee</th><th>Produced</th><th>Rejected</th><th>Damaged</th><th>Net good pieces</th><th>Materials</th><th>Quality</th></tr></thead><tbody>
+ {history.rows.map(r=><tr key={r.id}><td>{r.name}<br/>{r.date}{r.lot&&<div className="small" style={{whiteSpace:'normal',overflowWrap:'anywhere',maxWidth:200}}>Lot: {r.lot}</div>}</td><td>{r.product}<br/>{r.warehouse}</td><td>{r.employee}</td><td>{r.produced}</td><td>{r.rejected}</td><td>{r.damaged}</td><td>{r.saleable}</td><td>{r.materials.map((m,i)=><div key={i}>{m.name}: {m.quantity} {m.unit}</div>)}</td><td>{r.released?<><span>Released</span>{options?.canRelease&&<form onSubmit={e=>{e.preventDefault();recordDamage(r.id)}} style={{display:'grid',gap:6}}><label className="small">Post-release damage<input aria-label={`Post-release damage for ${r.name}`} type="number" min="1" step="1" required value={damageQty[r.id]??''} onChange={e=>setDamageQty(old=>({...old,[r.id]:e.target.value}))}/></label><button type="submit" className="secondary" disabled={busy||!!pending||!intentReady}>Record damage</button></form>}</>:options?.canRelease?<form onSubmit={e=>{e.preventDefault();void release(r.id)}} style={{display:'grid',gap:6}}>
  <label className="small">Extra rejected<input aria-label={`Extra rejected for ${r.name}`} type="number" min="0" step="1" required disabled={busy} value={quality[r.id]?.rejected??'0'} onChange={e=>setQuality(old=>({...old,[r.id]:{rejected:e.target.value,damaged:old[r.id]?.damaged??'0'}}))}/></label>
  <label className="small">Extra damaged<input aria-label={`Extra damaged for ${r.name}`} type="number" min="0" step="1" required disabled={busy} value={quality[r.id]?.damaged??'0'} onChange={e=>setQuality(old=>({...old,[r.id]:{damaged:e.target.value,rejected:old[r.id]?.rejected??'0'}}))}/></label>
  <button className="secondary" disabled={busy} type="submit">Release quality</button></form>:'On hold'}</td></tr>)}

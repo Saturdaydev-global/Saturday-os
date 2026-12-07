@@ -122,11 +122,17 @@ class SaturdayProduction(http.Controller):
             return failure(str(exc), 400)
 
     @http.route('/sat/api/production/history', type='http', auth='user', methods=['GET'])
-    def history(self, page='1'):
+    def history(self, page='1', day=''):
         require_production()
         env = request.env
         page = parse_positive(page, 'page', maximum=10000)
         domain = [('company_id', '=', env.company.id), ('sat_production_key', '!=', False)]
+        if day:
+            try:
+                day = date.fromisoformat(day)
+            except ValueError:
+                raise BadRequest('Invalid report date.')
+            domain.append(('sat_production_date', '=', day))
         orders = env['mrp.production'].search(domain, order='sat_production_date desc,id desc',
                                               limit=50, offset=(page - 1) * 50)
         return json_response({'rows': [batch_data(mo) for mo in orders],
@@ -364,3 +370,83 @@ class SaturdayProduction(http.Controller):
             return failure('Manufacturing manager permission is required.', 403)
         except (UserError, ValidationError) as exc:
             return failure(str(exc), 400)
+
+
+    @http.route('/sat/api/production/damage', type='http', auth='user', methods=['POST'], csrf=True)
+    def damage(self, payload=None, scope=None, **kwargs):
+        require_production(manager=True)
+        env = request.env
+        try:
+            if not isinstance(payload, str) or len(payload) > 2000:
+                raise ValueError()
+            data = json.loads(payload)
+            key = str(UUID(data['requestKey']))
+            signature = hashlib.sha256(json.dumps(data, sort_keys=True, allow_nan=False).encode()).hexdigest()
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return failure('Invalid damage request.', 400)
+        if scope != production_scope() or data.get('companyId') != env.company.id or data.get('userId') != env.uid:
+            return failure('Sign in to the original company and user before retrying.', 409)
+        receipt = {'requestKey': key, 'scope': scope}
+        try:
+            with env.cr.savepoint():
+                mo = current_record('mrp.production', data.get('batchId'), 'Production batch')
+                if not mo.sat_production_key or not mo.sat_release_at or mo.state != 'done':
+                    raise BadRequest('Select a released production batch.')
+                mo.check_access('write')
+                if mo.try_lock_for_update() != mo:
+                    raise Conflict('Batch is being updated. Retry the same request.')
+                mo.invalidate_recordset()
+                scraps = env['stock.scrap']
+                previous = scraps.search([('company_id', '=', env.company.id),
+                                          ('sat_damage_key', '=', key)], limit=1)
+                if previous:
+                    if previous.sat_damage_hash != signature or previous.sat_damage_batch_id != mo or previous.state != 'done':
+                        raise Conflict('Damage request key already used with different data.')
+                    return json_response(dict(batch_data(mo), recorded=True, **receipt))
+                loss = quantity(data.get('quantity'), 'damaged pieces', integer=True)
+                if not loss or loss > mo.product_qty - mo.sat_rejected - mo.sat_damaged:
+                    raise BadRequest('Damage must be positive and cannot exceed net good pieces.')
+                product, lot = mo.product_id, mo.sat_batch_lot_id
+                location = mo.sat_warehouse_id.lot_stock_id
+                if not lot or lot.product_id != product or lot.company_id != env.company or product.tracking != 'lot':
+                    raise ValidationError('Batch lot is missing or inconsistent.')
+                product.check_access('read')
+                if product.try_lock_for_update() != product:
+                    raise Conflict('Stock is being updated. Retry the same request.')
+                quants = env['stock.quant'].search([
+                    ('company_id', '=', env.company.id), ('product_id', '=', product.id),
+                    ('location_id', '=', location.id), ('lot_id', '=', lot.id),
+                    ('owner_id', '=', False), ('package_id', '=', False)], order='id')
+                if quants.try_lock_for_update() != quants:
+                    raise Conflict('Stock is being updated. Retry the same request.')
+                available = env['stock.quant']._get_available_quantity(product, location, lot_id=lot, strict=True)
+                if product.uom_id.compare(available, loss) < 0:
+                    raise ValidationError('Not enough unreserved pieces of this lot at the warehouse stock location.')
+                scrap = scraps._sat_create_damage({
+                    'company_id': env.company.id, 'product_id': product.id,
+                    'product_uom_id': mo.product_uom_id.id, 'scrap_qty': loss,
+                    'location_id': location.id, 'origin': mo.name, 'lot_id': lot.id,
+                    'should_replenish': False, 'sat_damage_key': key,
+                    'sat_damage_hash': signature, 'sat_damage_batch_id': mo.id,
+                })
+                scrap.action_validate()
+                if scrap.state != 'done' or any(line.lot_id != lot for line in scrap.move_ids.move_line_ids):
+                    raise ValidationError('Damage did not reconcile to the original batch lot.')
+                remaining = env['stock.quant']._get_available_quantity(product, location, lot_id=lot, strict=True)
+                if product.uom_id.compare(remaining, available - loss) != 0:
+                    raise ValidationError('Damage did not reconcile to available stock.')
+                mo._sat_write_release({'sat_damaged': mo.sat_damaged + loss})
+                result = dict(batch_data(mo), recorded=True, **receipt)
+            return json_response(result)
+        except AccessError:
+            return failure('Manufacturing manager and native inventory permission are required.', 403)
+        except Conflict as exc:
+            return failure(exc.description, exc.code)
+        except (BadRequest, NotFound) as exc:
+            return failure(exc.description, exc.code, recorded=False, **receipt)
+        except (UserError, ValidationError) as exc:
+            return failure(str(exc), 400, recorded=False, **receipt)
+        except IntegrityError as exc:
+            if exc.diag.constraint_name and 'sat_damage_unique' in exc.diag.constraint_name:
+                return failure('Damage request is being recorded. Retry the same key.', 409)
+            raise
