@@ -50,3 +50,7 @@ Manager-only native stock scrap of unreserved, unpackaged, unowned pieces in the
 ## Material issue/return candidate
 
 Optional dedicated internal staging location directly under native stock root; issue/return is a native stock.move, not consumption. Exact source reservation, company/MRP permissions, shared product/quant locking, protected native request metadata, employee and replay; reconciles strict source/destination and preserves warehouse totals. React entry/history uses existing durable production intent. Initial support untracked/unpackaged raw materials. Synthetic HTTP case covers 150 issue, 40 return, replay, rejected over-return and 2,000 warehouse total. Verify exact CI; addon upgrade rehearsal and full operator device journey remain required.
+
+## Batch damage source extension
+
+Manager can select an exact saleable child location and native package for the original lot. Unowned stock only; source and package, strict available quantity, native scrap and replay are checked. Default root behavior remains compatible. Added native child-bin/package/invalid-source regression; exact CI pending.

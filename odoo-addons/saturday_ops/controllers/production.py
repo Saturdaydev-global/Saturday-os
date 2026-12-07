@@ -372,6 +372,30 @@ class SaturdayProduction(http.Controller):
             return failure(str(exc), 400)
 
 
+    @http.route('/sat/api/production/damage-locations/<int:batch_id>', type='http', auth='user', methods=['GET'])
+    def damage_locations(self, batch_id):
+        require_production(manager=True)
+        env = request.env
+        mo = current_record('mrp.production', batch_id, 'Production batch')
+        if not mo.sat_production_key or not mo.sat_release_at or not mo.sat_batch_lot_id:
+            raise BadRequest('Select a released batch.')
+        root = mo.sat_warehouse_id.lot_stock_id
+        quants = env['stock.quant'].search([
+            ('company_id', '=', env.company.id), ('product_id', '=', mo.product_id.id),
+            ('lot_id', '=', mo.sat_batch_lot_id.id), ('owner_id', '=', False),
+            ('location_id', 'child_of', root.id), ('location_id.usage', '=', 'internal'),
+        ], order='id', limit=1001)
+        if len(quants) > 1000:
+            raise BadRequest('Too many batch stock locations for this view.')
+        sources = {}
+        for q in quants:
+            key = (q.location_id.id, q.package_id.id or 0)
+            row = sources.setdefault(key, {'locationId': key[0], 'packageId': key[1],
+                'name': q.location_id.complete_name + (' / ' + q.package_id.display_name if q.package_id else ''),
+                'available': 0})
+            row['available'] += q.quantity - q.reserved_quantity
+        return json_response({'rows': [r for r in sources.values() if r['available'] > 0]})
+
     @http.route('/sat/api/production/damage', type='http', auth='user', methods=['POST'], csrf=True)
     def damage(self, payload=None, scope=None, **kwargs):
         require_production(manager=True)
@@ -407,7 +431,17 @@ class SaturdayProduction(http.Controller):
                 if not loss or loss > mo.product_qty - mo.sat_rejected - mo.sat_damaged:
                     raise BadRequest('Damage must be positive and cannot exceed net good pieces.')
                 product, lot = mo.product_id, mo.sat_batch_lot_id
-                location = mo.sat_warehouse_id.lot_stock_id
+                root = mo.sat_warehouse_id.lot_stock_id
+                location = root
+                if 'locationId' in data:
+                    location = current_record('stock.location', data['locationId'], 'Damage location')
+                    if location.usage != 'internal' or str(root.id) not in location.parent_path.split('/'):
+                        raise BadRequest('Select a location in the original saleable warehouse.')
+                package = env['stock.package']
+                if data.get('packageId'):
+                    package = current_record('stock.package', data['packageId'], 'Stock package')
+                    if package.location_id != location:
+                        raise BadRequest('The selected package is not in this location.')
                 if not lot or lot.product_id != product or lot.company_id != env.company or product.tracking != 'lot':
                     raise ValidationError('Batch lot is missing or inconsistent.')
                 product.check_access('read')
@@ -416,23 +450,23 @@ class SaturdayProduction(http.Controller):
                 quants = env['stock.quant'].search([
                     ('company_id', '=', env.company.id), ('product_id', '=', product.id),
                     ('location_id', '=', location.id), ('lot_id', '=', lot.id),
-                    ('owner_id', '=', False), ('package_id', '=', False)], order='id')
+                    ('owner_id', '=', False), ('package_id', '=', package.id or False)], order='id')
                 if quants.try_lock_for_update() != quants:
                     raise Conflict('Stock is being updated. Retry the same request.')
-                available = env['stock.quant']._get_available_quantity(product, location, lot_id=lot, strict=True)
+                available = env['stock.quant']._get_available_quantity(product, location, lot_id=lot, package_id=package, strict=True)
                 if product.uom_id.compare(available, loss) < 0:
                     raise ValidationError('Not enough unreserved pieces of this lot at the warehouse stock location.')
                 scrap = scraps._sat_create_damage({
                     'company_id': env.company.id, 'product_id': product.id,
                     'product_uom_id': mo.product_uom_id.id, 'scrap_qty': loss,
-                    'location_id': location.id, 'origin': mo.name, 'lot_id': lot.id,
+                    'location_id': location.id, 'origin': mo.name, 'lot_id': lot.id, 'package_id': package.id or False,
                     'should_replenish': False, 'sat_damage_key': key,
                     'sat_damage_hash': signature, 'sat_damage_batch_id': mo.id,
                 })
                 scrap.action_validate()
                 if scrap.state != 'done' or any(line.lot_id != lot for line in scrap.move_ids.move_line_ids):
                     raise ValidationError('Damage did not reconcile to the original batch lot.')
-                remaining = env['stock.quant']._get_available_quantity(product, location, lot_id=lot, strict=True)
+                remaining = env['stock.quant']._get_available_quantity(product, location, lot_id=lot, package_id=package, strict=True)
                 if product.uom_id.compare(remaining, available - loss) != 0:
                     raise ValidationError('Damage did not reconcile to available stock.')
                 mo._sat_write_release({'sat_damaged': mo.sat_damaged + loss})
