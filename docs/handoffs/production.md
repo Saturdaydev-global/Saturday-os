@@ -1,5 +1,9 @@
 # Production — 2026-12-06
 
+## Latest candidate status
+
+#31 fixed TS guard and removed Odoo 19 scrap_location reference, head 81401d8 run 47876971077 Linux passed, Windows running. #33 Linux passed full desktop/mobile entry and persistent-browser restart; Windows running. MFG-01 remains open pending integration and combined verification.
+
 ## Latest lead checkpoint — Dec 7
 
 #25 and #28 merged (CI 47868062573 and 47870070516). Durable exact payload and tab-close replay, native manager lot-specific post-release scrap and date history verified. #31 current head fba79ff508cd42454e40dc5d821a12ab71de4668 CI 47876059866 pending after TypeScript fix; #33 browser process restart and desktop/mobile journey CI 47875404327 pending. Native material issue/return integration, exact combined CI, wider applicable location/tracking cases and addon upgrade rehearsal still engineering work. MFG-01 not closed. See [lead handoff](../HANDOFF.md). No deployment.
@@ -42,3 +46,7 @@ Branch `work/dec7-production-recovery` from main `f454459`. Replaces tab-only pe
 ### December 7 follow-up — released batch damage and daily production history
 
 Manager-only native stock scrap of unreserved, unpackaged, unowned pieces in the original batch lot at the warehouse stock root. Native scrap has protected request metadata and unique key, same-transaction MO damage total, product/quant locks, rollback and replay. The shared scoped production intent supports damage requests. Date-filtered batch history shows net good pieces (not current availability). Native regression checks lot, replay, role, quantity and daily filter. This deliberately does not claim child-location/package workflows or material issue/return; full browser/operator verification remains. Addon upgrade is required for new scrap metadata; back up/restore and verify upgrade on a disposable database before release.
+
+## Material issue/return candidate
+
+Optional dedicated internal staging location directly under native stock root; issue/return is a native stock.move, not consumption. Exact source reservation, company/MRP permissions, shared product/quant locking, protected native request metadata, employee and replay; reconciles strict source/destination and preserves warehouse totals. React entry/history uses existing durable production intent. Initial support untracked/unpackaged raw materials. Synthetic HTTP case covers 150 issue, 40 return, replay, rejected over-return and 2,000 warehouse total. Verify exact CI; addon upgrade rehearsal and full operator device journey remain required.

@@ -4,6 +4,7 @@ import {stockQuery} from '../../domain';
 import {executePending,loadPending,parseEntry,pendingKey,savePending,sendEntry,type Entry} from './intent';
 
 interface Options {csrf:string; scope:string; canRelease:boolean; companyId:number; userId:number; employees:Named[]}
+interface MaterialTransferOptions {configured:boolean;stage:string;materials:(Named&{unit:string;stock:number;staged:number})[];rows:(Named&{date:string;direction:string;quantity:number;unit:string;employee:string;reference:string})[];more:boolean}
 interface Material extends Named {unit:string; expected:number}
 interface Batch {
  id:number; name:string; date:string; product:string; employee:string; warehouse:string; lot:string;
@@ -53,6 +54,18 @@ export function Production(){
  const [variantPage,setVariantPage]=useState(1);
  const [history,setHistory]=useState<{rows:Batch[];count:number}>();
  const [refresh,setRefresh]=useState(0);
+ const [transferWarehouse,setTransferWarehouse]=useState(0),[transferOptions,setTransferOptions]=useState<MaterialTransferOptions>();
+ const [transferMaterial,setTransferMaterial]=useState(0),[transferEmployee,setTransferEmployee]=useState(0);
+ const [transferDirection,setTransferDirection]=useState<'issue'|'return'>('issue'),[transferQty,setTransferQty]=useState('');
+ const [transferPage,setTransferPage]=useState(1);
+ useEffect(()=>{
+  setTransferOptions(undefined);
+  if(!transferWarehouse)return;
+  const c=new AbortController();
+  get<MaterialTransferOptions>('/sat/api/production/material-transfers?'+new URLSearchParams({warehouse_id:String(transferWarehouse),page:String(transferPage)}),c.signal)
+   .then(r=>{if(!c.signal.aborted)setTransferOptions(r)}).catch(e=>{if(!c.signal.aborted)setError(e.message)});
+  return ()=>c.abort();
+ },[transferWarehouse,transferPage,refresh]);
 
  useEffect(()=>{
   const c=new AbortController();
@@ -160,7 +173,8 @@ export function Production(){
      const row=await executePending(localStorage,requestScope,entry,
       ()=>sendEntry(entry,options.csrf,requestScope),()=>setPending(entry));
      setPending(undefined);
-     setMessage(entry.kind==='damage'?`Damage recorded for ${row.name}.`:`Batch ${row.name} recorded. Check its quality status in history.`);
+     setMessage(entry.kind==='material-transfer'?`Material ${entry.direction} recorded.`:entry.kind==='damage'?`Damage recorded for ${row.name}.`:`Batch ${row.name} recorded. Check its quality status in history.`);
+     if(entry.kind==='material-transfer'){setTransferQty('');setTransferPage(1)}
      if(entry.kind==='damage')setDamageQty(old=>({...old,[entry.batchId]:''}));
      setProduced('');setRejected('0');setDamaged('0');setPage(1);setRefresh(n=>n+1);
     }catch(e){
@@ -203,7 +217,7 @@ export function Production(){
  </aside><main><header><h1>Production</h1><button className="secondary" onClick={()=>setRefresh(n=>n+1)}>Refresh history</button></header>
  {error&&<p className="error" role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
  {intentError&&<p role="alert" className="error">{intentError}</p>}
- {pending&&<section><p>A previous {pending.kind==='damage'?'damage request':`entry for ${pending.produced} pieces on ${pending.date}`} is not confirmed. Retry the same request before entering another batch.</p>
+ {pending&&<section><p>A previous {pending.kind==='material-transfer'?'material transfer':pending.kind==='damage'?'damage request':`entry for ${pending.produced} pieces on ${pending.date}`} is not confirmed. Retry the same request before entering another batch.</p>
   <button className="secondary" disabled={busy||!options||!intentReady} onClick={()=>void submit(pending)}>Retry entry</button>
   <p className="small">The exact entry is kept on this browser profile after refresh or closing a tab. Retry it before entering another batch.</p></section>}
  {!catalog||!options?<p>Production access or configuration is unavailable.</p>:<form onSubmit={record}>
@@ -226,6 +240,20 @@ export function Production(){
    <button className="secondary" disabled={!ready||!employee||busy} type="submit">Record production</button>
   </fieldset>
  </form>}
+ {catalog&&options&&<section style={{marginTop:32}}><h2>Material issue and return</h2>
+ <label>Material warehouse<select value={transferWarehouse} onChange={e=>{setTransferWarehouse(+e.target.value);setTransferMaterial(0);setTransferPage(1)}}><option value={0}>Select warehouse</option>{catalog.warehouses.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+ {transferOptions&&!transferOptions.configured&&<p>Configure a dedicated material staging location under warehouse stock in Management before using separate issue/return.</p>}
+ {transferOptions?.configured&&<><p className="small">Staging: {transferOptions.stage}. These internal transfers do not consume materials; manufacturing records actual consumption separately.</p>
+ <form onSubmit={e=>{e.preventDefault();if(!pending&&intentReady&&transferMaterial&&transferEmployee&&Number(transferQty)>0&&typeof globalThis.crypto?.randomUUID==='function')void submit({kind:'material-transfer',requestKey:crypto.randomUUID(),companyId:options.companyId,userId:options.userId,warehouseId:transferWarehouse,productId:transferMaterial,employeeId:transferEmployee,direction:transferDirection,quantity:Number(transferQty)})}}>
+ <fieldset className="filters" disabled={busy||!!pending||!intentReady}>
+ <label>Transfer direction<select value={transferDirection} onChange={e=>setTransferDirection(e.target.value==='return'?'return':'issue')}><option value="issue">Issue to staging</option><option value="return">Return from staging</option></select></label>
+ <label>Raw material<select value={transferMaterial} required onChange={e=>setTransferMaterial(+e.target.value)}><option value={0} disabled>Select material</option>{transferOptions.materials.map(m=><option key={m.id} value={m.id}>{m.name} ({m.unit}) — {transferDirection==='issue'?m.stock:m.staged} available</option>)}</select></label>
+ <label>Transfer employee<select value={transferEmployee} required onChange={e=>setTransferEmployee(+e.target.value)}><option value={0} disabled>Select employee</option>{options.employees.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+ <label>Transfer quantity<input type="number" min="0.000001" step="any" required value={transferQty} onChange={e=>setTransferQty(e.target.value)}/></label>
+ <button type="submit">Record material transfer</button></fieldset></form>
+ <div className="table-wrap"><table aria-label="Material issue and return history"><thead><tr><th>Material</th><th>Direction</th><th>Quantity</th><th>Employee</th><th>Recorded (UTC)</th><th>Reference</th></tr></thead><tbody>{transferOptions.rows.map(row=><tr key={row.id}><td>{row.name}</td><td>{row.direction}</td><td>{row.quantity} {row.unit}</td><td>{row.employee}</td><td>{row.date}</td><td>{row.reference}</td></tr>)}{!transferOptions.rows.length&&<tr><td colSpan={6}>No material transfers.</td></tr>}</tbody></table></div>
+ <div className="pagination"><button className="secondary" disabled={transferPage===1} onClick={()=>setTransferPage(p=>p-1)}>Previous transfers</button><span>Page {transferPage}</span><button className="secondary" disabled={!transferOptions.more} onClick={()=>setTransferPage(p=>p+1)}>Next transfers</button></div></>}
+ </section>}
  <section style={{marginTop:32}}><h2>Production history / daily report</h2>
  <label>Production report date<input type="date" value={reportDay} onChange={e=>{setHistory(undefined);setReportDay(e.target.value);setPage(1)}}/></label>
  {!history?<p role="status">Loading history…</p>:<><div className="table-wrap"><table><thead><tr><th>Batch / date</th><th>Product / warehouse</th><th>Employee</th><th>Produced</th><th>Rejected</th><th>Damaged</th><th>Net good pieces</th><th>Materials</th><th>Quality</th></tr></thead><tbody>

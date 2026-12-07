@@ -1,5 +1,9 @@
 # Sales and billing handoff — 2026-12-06
 
+## Latest candidate status
+
+#33 CI 47875404327 Linux passed separate full desktop/mobile billing, payment, PDF, stock and return browser test; Windows running. Partial/damaged returns and refund/other correction workflows remain engineering; ST-03/SALE-01/SALE-02 open.
+
 ## Latest lead checkpoint — Dec 7
 
 #27 and #29 merged (CI 47869520815 and 47870629631). Native payment history, order-date reporting and manager-only full saleable return/credit note passed. Already paid funds remain credit; no automatic refund. Partial/damaged returns, refund/correction workflow, complete real desktop/mobile acceptance (#33 pending CI 47875404327) and addon upgrade rehearsal remain engineering work. ST-03 and SALE-01/02 composite acceptance not closed. See [lead handoff](../HANDOFF.md). No deployment.

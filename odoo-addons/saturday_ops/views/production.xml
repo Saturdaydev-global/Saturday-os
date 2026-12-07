@@ -6,6 +6,7 @@
         <field name="arch" type="xml">
             <xpath expr="//form//field[@name='lot_stock_id']" position="after">
                 <field name="sat_production_hold_id" options="{'no_create': True}"/>
+                <field name="sat_material_stage_id" options="{'no_create': True}"/>
             </xpath>
         </field>
     </record>
