@@ -1,5 +1,10 @@
 # Purchasing and expenses — 2026-12-07
 
+## Latest lead checkpoint — Dec 7
+
+#24 and #26 merged (CI 47867359124 and 47872606472). Daily material movement report and ordinary raw material receiving/backorders passed native and real desktop/mobile tests. #30 previous head green (47872640332); new merge-resolution head a34d53057b04649ad913ff039bedd29e44fdabae CI 47876238297 pending. #32 supplier/PO/history Linux green (47874766412, 27/46/11), Windows pending and depends on #30. Full supplier/expense browser journey, daily cash-date reporting and applicable tracked/package handling remain engineering work, not client blockers. BUY-01 and UTIL-01 not closed. See [lead handoff](../HANDOFF.md). No deployment.
+
+
 Branch: work/purchasing-expenses; base 215b75ee. [PR #3](https://github.com/Saturdaydev-global/Saturday-os/pull/3), draft, not merged. Tested implementation head 0d614fff3ac40f12d5b38edc22a840a5ba1c7094; subsequent handoff-only commit does not change application code.
 
 ## Implementation

@@ -1,31 +1,15 @@
 import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {get, type Catalog, type Attribute, type Named, type StockResult} from '../../api';
 import {stockQuery} from '../../domain';
+import {executePending,loadPending,parseEntry,pendingKey,savePending,sendEntry,type Entry} from './intent';
 
-interface Options {csrf:string; canRelease:boolean; companyId:number; userId:number; employees:Named[]}
+interface Options {csrf:string; scope:string; canRelease:boolean; companyId:number; userId:number; employees:Named[]}
 interface Material extends Named {unit:string; expected:number}
 interface Batch {
  id:number; name:string; date:string; product:string; employee:string; warehouse:string; lot:string;
  produced:number; rejected:number; damaged:number; saleable:number; released:boolean;
  materials:{name:string; unit:string; quantity:number}[];
 }
-interface Entry {
- requestKey:string; companyId:number; userId:number; date:string; productId:number; warehouseId:number; employeeId:number;
- produced:number; rejected:number; damaged:number; materials:Record<string,number>;
-}
-
-const pendingKey='sat-production-pending-v1';
-function readPending():Entry|undefined {
- try {
-  const value=JSON.parse(sessionStorage.getItem(pendingKey)??'null');
-  return value && typeof value.requestKey==='string' ? value : undefined;
- } catch {return undefined}
-}
-
-class RequestError extends Error {
- constructor(message:string, readonly recordedFalse:boolean){super(message)}
-}
-
 async function post<T>(path:string, csrf:string, values:Record<string,string>):Promise<T> {
  const response=await fetch('/sat/api/production/'+path,{
   method:'POST', credentials:'same-origin', cache:'no-store',
@@ -34,7 +18,7 @@ async function post<T>(path:string, csrf:string, values:Record<string,string>):P
  if(response.redirected || !response.headers.get('content-type')?.includes('application/json'))
   throw new Error('Request not confirmed. Sign in or reconnect, then retry.');
  const data=await response.json();
- if(!response.ok) throw new RequestError(typeof data.error==='string'?data.error:'Request not confirmed. Retry.',data.recorded===false);
+ if(!response.ok) throw new Error(typeof data.error==='string'?data.error:'Request not confirmed. Retry.');
  return data as T;
 }
 
@@ -55,13 +39,17 @@ export function Production(){
  const [materials,setMaterials]=useState<Material[]>([]);
  const [actual,setActual]=useState<Record<number,string>>({});
  const [ready,setReady]=useState(false);
- const [pending,setPending]=useState<Entry|undefined>(readPending);
+ const [pending,setPending]=useState<Entry>();
+ const [intentReady,setIntentReady]=useState(false);
+ const [intentError,setIntentError]=useState('');
  const [busy,setBusy]=useState(false);
  const [quality,setQuality]=useState<Record<number,{rejected:string;damaged:string}>>({});
  const writing=useRef(false);
  const [error,setError]=useState('');
  const [message,setMessage]=useState('');
  const [page,setPage]=useState(1);
+ const [reportDay,setReportDay]=useState('');
+ const [damageQty,setDamageQty]=useState<Record<number,string>>({});
  const [variantPage,setVariantPage]=useState(1);
  const [history,setHistory]=useState<{rows:Batch[];count:number}>();
  const [refresh,setRefresh]=useState(0);
@@ -76,11 +64,11 @@ export function Production(){
  useEffect(()=>{
   const c=new AbortController();
   setHistory(undefined);
-  get<{rows:Batch[];count:number}>(`/sat/api/production/history?page=${page}`,c.signal)
+  get<{rows:Batch[];count:number}>('/sat/api/production/history?'+new URLSearchParams({page:String(page),day:reportDay}),c.signal)
    .then(r=>{if(!c.signal.aborted)setHistory(r)})
    .catch(e=>{if(!c.signal.aborted)setError(e.message)});
   return ()=>c.abort();
- },[page,refresh]);
+ },[page,refresh,reportDay]);
  useEffect(()=>{
   setAttributes([]);setFilters({});setVariants(undefined);setProduct(0);setVariantPage(1);
   if(!template)return;
@@ -111,25 +99,89 @@ export function Production(){
   return ()=>c.abort();
  },[product,warehouse,produced]);
 
- async function submit(entry:Entry){
-  if(writing.current||!options)return;
-  if(entry.companyId!==options.companyId||entry.userId!==options.userId){setError('Sign in to the original company and user to retry.');return}
-  writing.current=true;setBusy(true);setError('');setMessage('');
-  try {
-   sessionStorage.setItem(pendingKey,JSON.stringify(entry));setPending(entry);
-   const row=await post<Batch>('record',options.csrf,{payload:JSON.stringify(entry)});
-   sessionStorage.removeItem(pendingKey);setPending(undefined);
-   setMessage(`Batch ${row.name} recorded. Awaiting quality release.`);
-   setProduced('');setRejected('0');setDamaged('0');setPage(1);setRefresh(n=>n+1);
-  } catch(e){
-   if(e instanceof RequestError&&e.recordedFalse){sessionStorage.removeItem(pendingKey);setPending(undefined)}
-   setError(e instanceof Error?e.message:'Production request not confirmed.')
+ const scope=options?.scope, companyId=options?.companyId, userId=options?.userId;
+ useEffect(()=>{
+  setIntentReady(false);setPending(undefined);setIntentError('');
+  if(!scope||!companyId||!userId)return;
+  const activeScope=scope;
+  function recover(){
+   try{
+    const saved=loadPending(localStorage,activeScope);
+    if(saved&&(saved.companyId!==companyId||saved.userId!==userId))throw Error('Wrong account');
+    setPending(saved);setIntentReady(true);setIntentError('');
+   }catch{
+    setIntentReady(false);setIntentError('Production request storage is unavailable or invalid. Contact Management before entering another batch.');
+   }
   }
-  finally{writing.current=false;setBusy(false)}
+  // Migrate an unresolved entry from the old tab-only storage without discarding it.
+  try{
+   const legacy=sessionStorage.getItem('sat-production-pending-v1');
+   if(legacy!==null){
+    const entry=parseEntry(legacy);
+    if(entry.companyId!==companyId||entry.userId!==userId)throw Error('Wrong account');
+    if(!navigator.locks)throw Error('Locks unavailable');
+    let active=true;
+    void navigator.locks.request(pendingKey(activeScope),async()=>{
+     if(!active)return;
+     try{
+      savePending(localStorage,activeScope,entry);
+      sessionStorage.removeItem('sat-production-pending-v1');
+      recover();
+     }catch{setIntentError('An older pending entry needs Management review. Do not re-enter it.');}
+    }).catch(()=>{if(active)setIntentError('Could not recover the older production entry.');});
+    const changed=(event:StorageEvent)=>{if(event.key===null||event.key===pendingKey(activeScope))recover()};
+    window.addEventListener('storage',changed);
+    return()=>{active=false;window.removeEventListener('storage',changed)};
+   }
+  }catch{
+   setIntentError('An older pending entry needs Management review. Sign in to the original account.');
+   return;
+  }
+  recover();
+  const changed=(event:StorageEvent)=>{if(event.key===null||event.key===pendingKey(activeScope))recover()};
+  window.addEventListener('storage',changed);
+  return()=>window.removeEventListener('storage',changed);
+ },[scope,companyId,userId]);
+
+ async function submit(entry:Entry){
+  if(writing.current||!options||!intentReady)return;
+  if(entry.companyId!==options.companyId||entry.userId!==options.userId){setError('Sign in to the original company and user to retry.');return}
+  if(!navigator.onLine||!navigator.locks){setError('Reconnect using a supported secure browser before submitting.');return}
+  writing.current=true;setBusy(true);setError('');setMessage('');
+  const requestScope=options.scope;
+  try{
+   await navigator.locks.request(pendingKey(requestScope),{ifAvailable:true},async lock=>{
+    if(!lock){setError('Another tab is processing a production entry. Retry after it finishes.');return}
+    const existing=loadPending(localStorage,requestScope);
+    if(existing&&JSON.stringify(existing)!==JSON.stringify(entry)){
+     setPending(existing);setError('Retry the unresolved production entry first.');return;
+    }
+    try{
+     const row=await executePending(localStorage,requestScope,entry,
+      ()=>sendEntry(entry,options.csrf,requestScope),()=>setPending(entry));
+     setPending(undefined);
+     setMessage(entry.kind==='damage'?`Damage recorded for ${row.name}.`:`Batch ${row.name} recorded. Check its quality status in history.`);
+     if(entry.kind==='damage')setDamageQty(old=>({...old,[entry.batchId]:''}));
+     setProduced('');setRejected('0');setDamaged('0');setPage(1);setRefresh(n=>n+1);
+    }catch(e){
+     setPending(loadPending(localStorage,requestScope));
+     setError(e instanceof Error?e.message:'Production request not confirmed.');
+    }
+   });
+  }catch{
+   setIntentReady(false);setIntentError('Could not safely save or resolve the production entry. Refresh before continuing.');
+  }finally{writing.current=false;setBusy(false)}
+ }
+ function recordDamage(batchId:number){
+  if(!options?.canRelease||pending||!intentReady||!globalThis.crypto?.randomUUID)return;
+  const quantity=Number(damageQty[batchId]);
+  if(!Number.isSafeInteger(quantity)||quantity<=0){setError('Enter positive whole damaged pieces.');return}
+  if(!confirm('Record this damage against the released batch lot?'))return;
+  void submit({kind:'damage',requestKey:crypto.randomUUID(),companyId:options.companyId,userId:options.userId,batchId,quantity});
  }
  function record(e:FormEvent){
   e.preventDefault();
-  if(!ready||pending||!options||!materials.every(m=>actual[m.id]?.trim()))return;
+  if(!ready||pending||!options||!intentReady||!materials.every(m=>actual[m.id]?.trim()))return;
   if(Number(rejected)+Number(damaged)>Number(produced)){setError('Losses cannot exceed production.');return}
   if(!globalThis.crypto?.randomUUID){setError('Production entry requires HTTPS or localhost.');return}
   void submit({requestKey:crypto.randomUUID(),companyId:options.companyId,userId:options.userId,date,productId:product,warehouseId:warehouse,employeeId:employee,
@@ -150,11 +202,12 @@ export function Production(){
   <a className="nav" href="/odoo">Management ↗</a><div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div>
  </aside><main><header><h1>Production</h1><button className="secondary" onClick={()=>setRefresh(n=>n+1)}>Refresh history</button></header>
  {error&&<p className="error" role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
- {pending&&<section><p>A previous entry for {pending.produced} pieces on {pending.date} is not confirmed. Retry the same request before entering another batch.</p>
-  <button className="secondary" disabled={busy||!options} onClick={()=>void submit(pending)}>Retry entry</button>
-  <p className="small">A confirmed validation rejection unlocks the form. For an unknown result, retry the original request.</p></section>}
+ {intentError&&<p role="alert" className="error">{intentError}</p>}
+ {pending&&<section><p>A previous {pending.kind==='damage'?'damage request':`entry for ${pending.produced} pieces on ${pending.date}`} is not confirmed. Retry the same request before entering another batch.</p>
+  <button className="secondary" disabled={busy||!options||!intentReady} onClick={()=>void submit(pending)}>Retry entry</button>
+  <p className="small">The exact entry is kept on this browser profile after refresh or closing a tab. Retry it before entering another batch.</p></section>}
  {!catalog||!options?<p>Production access or configuration is unavailable.</p>:<form onSubmit={record}>
-  <fieldset disabled={busy||!!pending} style={{border:0,padding:0,margin:0,minWidth:0}}>
+  <fieldset disabled={busy||!!pending||!intentReady} style={{border:0,padding:0,margin:0,minWidth:0}}>
    <section className="filters">
     <label>Date<input type="date" required value={date} onChange={e=>setDate(e.target.value)}/></label>
     <label>Warehouse<select required value={warehouse} onChange={e=>{setWarehouse(+e.target.value);setProduct(0);setReady(false);setVariantPage(1)}}><option value={0} disabled>Select warehouse</option>{catalog.warehouses.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
@@ -173,9 +226,10 @@ export function Production(){
    <button className="secondary" disabled={!ready||!employee||busy} type="submit">Record production</button>
   </fieldset>
  </form>}
- <section style={{marginTop:32}}><h2>Production history</h2>
- {!history?<p role="status">Loading history…</p>:<><div className="table-wrap"><table><thead><tr><th>Batch / date</th><th>Product / warehouse</th><th>Employee</th><th>Produced</th><th>Rejected</th><th>Damaged</th><th>Released</th><th>Materials</th><th>Quality</th></tr></thead><tbody>
- {history.rows.map(r=><tr key={r.id}><td>{r.name}<br/>{r.date}{r.lot&&<div className="small" style={{whiteSpace:'normal',overflowWrap:'anywhere',maxWidth:200}}>Lot: {r.lot}</div>}</td><td>{r.product}<br/>{r.warehouse}</td><td>{r.employee}</td><td>{r.produced}</td><td>{r.rejected}</td><td>{r.damaged}</td><td>{r.saleable}</td><td>{r.materials.map((m,i)=><div key={i}>{m.name}: {m.quantity} {m.unit}</div>)}</td><td>{r.released?'Released':options?.canRelease?<form onSubmit={e=>{e.preventDefault();void release(r.id)}} style={{display:'grid',gap:6}}>
+ <section style={{marginTop:32}}><h2>Production history / daily report</h2>
+ <label>Production report date<input type="date" value={reportDay} onChange={e=>{setHistory(undefined);setReportDay(e.target.value);setPage(1)}}/></label>
+ {!history?<p role="status">Loading history…</p>:<><div className="table-wrap"><table><thead><tr><th>Batch / date</th><th>Product / warehouse</th><th>Employee</th><th>Produced</th><th>Rejected</th><th>Damaged</th><th>Net good pieces</th><th>Materials</th><th>Quality</th></tr></thead><tbody>
+ {history.rows.map(r=><tr key={r.id}><td>{r.name}<br/>{r.date}{r.lot&&<div className="small" style={{whiteSpace:'normal',overflowWrap:'anywhere',maxWidth:200}}>Lot: {r.lot}</div>}</td><td>{r.product}<br/>{r.warehouse}</td><td>{r.employee}</td><td>{r.produced}</td><td>{r.rejected}</td><td>{r.damaged}</td><td>{r.saleable}</td><td>{r.materials.map((m,i)=><div key={i}>{m.name}: {m.quantity} {m.unit}</div>)}</td><td>{r.released?<><span>Released</span>{options?.canRelease&&<form onSubmit={e=>{e.preventDefault();recordDamage(r.id)}} style={{display:'grid',gap:6}}><label className="small">Post-release damage<input aria-label={`Post-release damage for ${r.name}`} type="number" min="1" step="1" required value={damageQty[r.id]??''} onChange={e=>setDamageQty(old=>({...old,[r.id]:e.target.value}))}/></label><button type="submit" className="secondary" disabled={busy||!!pending||!intentReady}>Record damage</button></form>}</>:options?.canRelease?<form onSubmit={e=>{e.preventDefault();void release(r.id)}} style={{display:'grid',gap:6}}>
  <label className="small">Extra rejected<input aria-label={`Extra rejected for ${r.name}`} type="number" min="0" step="1" required disabled={busy} value={quality[r.id]?.rejected??'0'} onChange={e=>setQuality(old=>({...old,[r.id]:{rejected:e.target.value,damaged:old[r.id]?.damaged??'0'}}))}/></label>
  <label className="small">Extra damaged<input aria-label={`Extra damaged for ${r.name}`} type="number" min="0" step="1" required disabled={busy} value={quality[r.id]?.damaged??'0'} onChange={e=>setQuality(old=>({...old,[r.id]:{damaged:e.target.value,rejected:old[r.id]?.rejected??'0'}}))}/></label>
  <button className="secondary" disabled={busy} type="submit">Release quality</button></form>:'On hold'}</td></tr>)}

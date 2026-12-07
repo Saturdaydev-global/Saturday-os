@@ -53,6 +53,7 @@ class TestProductionApi(HttpCase):
         response = self.url_open('/sat/api/production/options')
         self.assertEqual(response.status_code, 200, response.text)
         self.current_user = user
+        self.scope = response.json()['scope']
         return response.json()['csrf']
 
     def entry(self, **changes):
@@ -64,7 +65,7 @@ class TestProductionApi(HttpCase):
         }, **changes)
 
     def record(self, csrf, data):
-        return self.url_open('/sat/api/production/record', data={'csrf_token': csrf, 'payload': json.dumps(data)})
+        return self.url_open('/sat/api/production/record', data={'csrf_token': csrf, 'payload': json.dumps(data), 'scope': self.scope})
 
     def release(self, csrf, batch_id, rejected=0, damaged=0):
         return self.url_open('/sat/api/production/release', data={
@@ -86,6 +87,8 @@ class TestProductionApi(HttpCase):
         response = self.record(csrf, data)
         self.assertEqual(response.status_code, 200, response.text)
         batch = response.json()
+        self.assertEqual((batch['requestKey'], batch['scope'], batch['recorded']),
+                         (data['requestKey'], self.scope, True))
         self.assertEqual(batch['saleable'], 0)
         self.assertEqual(batch['materials'][0]['quantity'], 1010)
         self.assertEqual(self.available(self.finished, self.hold), 975)
@@ -94,6 +97,8 @@ class TestProductionApi(HttpCase):
         retry = self.record(csrf, data)
         self.assertEqual(retry.status_code, 200, retry.text)
         self.assertEqual(retry.json()['id'], batch['id'])
+        self.assertEqual(retry.json()['requestKey'], data['requestKey'])
+        self.assertEqual(retry.json()['scope'], self.scope)
         self.assertEqual(self.record(csrf, dict(data, rejected=26)).status_code, 409)
         self.assertEqual(self.release(csrf, batch['id']).status_code, 403)
         csrf = self.login(self.manager)
@@ -120,6 +125,8 @@ class TestProductionApi(HttpCase):
         data = self.entry(materials={str(self.bom.bom_line_ids.id): 3000})
         response = self.record(csrf, data)
         self.assertEqual(response.status_code, 400, response.text)
+        self.assertEqual((response.json()['recorded'], response.json()['requestKey'], response.json()['scope']),
+                         (False, data['requestKey'], self.scope))
         self.env.invalidate_all()
         self.assertFalse(self.env['mrp.production'].search([('sat_production_key', '=', data['requestKey'])]))
         self.assertFalse(self.env['stock.lot'].search([('product_id', '=', self.finished.id)]))
@@ -158,6 +165,41 @@ class TestProductionApi(HttpCase):
         self.assertEqual(self.release(csrf, batch['id']).status_code, 409)
         self.assertEqual(self.available(self.finished, self.warehouse.lot_stock_id), 90)
         self.assertEqual(self.available(self.finished, self.hold), 0)
+
+    def test_post_release_damage_native_lot_and_replay(self):
+        csrf = self.login(self.worker)
+        batch = self.record(csrf, self.entry(produced=100, rejected=5, damaged=0,
+                           materials={str(self.bom.bom_line_ids.id): 100})).json()
+        data = {'kind': 'damage', 'requestKey': str(uuid4()), 'companyId': self.company.id,
+                'userId': self.worker.id, 'batchId': batch['id'], 'quantity': 10}
+        def damage(csrf, values):
+            return self.url_open('/sat/api/production/damage', data={
+                'csrf_token': csrf, 'payload': json.dumps(values), 'scope': self.scope})
+        self.assertEqual(damage(csrf, data).status_code, 403)
+        csrf = self.login(self.manager)
+        data['userId'] = self.manager.id
+        self.assertEqual(damage(csrf, data).status_code, 400)
+        self.assertEqual(self.release(csrf, batch['id']).status_code, 200)
+        self.assertEqual(damage(csrf, dict(data, quantity=96)).status_code, 400)
+        result = damage(csrf, data)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()['damaged'], 10)
+        self.assertEqual(result.json()['saleable'], 85)
+        self.assertEqual(damage(csrf, data).json()['damaged'], 10)
+        self.assertEqual(damage(csrf, dict(data, quantity=11)).status_code, 409)
+        self.env.invalidate_all()
+        mo = self.env['mrp.production'].browse(batch['id'])
+        scrap = self.env['stock.scrap'].search([('sat_damage_key', '=', data['requestKey'])])
+        self.assertEqual(len(scrap), 1)
+        self.assertEqual(scrap.lot_id, mo.sat_batch_lot_id)
+        self.assertEqual(scrap.sat_damage_batch_id, mo)
+        self.assertEqual(self.lot_available(mo.sat_batch_lot_id, self.warehouse.lot_stock_id), 85)
+        self.assertEqual(self.available(self.raw, self.warehouse.lot_stock_id), 1900)
+        self.assertEqual(self.url_open('/sat/api/production/history?day=' + str(mo.sat_production_date)).json()['count'], 1)
+        self.assertEqual(self.url_open('/sat/api/production/history?day=2000-01-01').json()['count'], 0)
+        self.assertEqual(self.url_open('/sat/api/production/history?day=invalid').status_code, 400)
+        with self.assertRaises(AccessError):
+            scrap.write({'sat_damage_key': 'forged'})
 
     def test_concurrent_http_replays(self):
         csrf = self.login(self.worker)

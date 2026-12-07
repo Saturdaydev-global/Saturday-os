@@ -1,5 +1,10 @@
 # Sales and billing handoff — 2026-12-06
 
+## Latest lead checkpoint — Dec 7
+
+#27 and #29 merged (CI 47869520815 and 47870629631). Native payment history, order-date reporting and manager-only full saleable return/credit note passed. Already paid funds remain credit; no automatic refund. Partial/damaged returns, refund/correction workflow, complete real desktop/mobile acceptance (#33 pending CI 47875404327) and addon upgrade rehearsal remain engineering work. ST-03 and SALE-01/02 composite acceptance not closed. See [lead handoff](../HANDOFF.md). No deployment.
+
+
 Branch: work/sales-billing. Base: 215b75ee4ee8be1bbd4b9a2b4342336c94a37a0a. Current PR head is the implementation reference. Target: ST-03, SALE-01/02.
 
 - Native sales order + full stock reservation + posted invoice in one transaction. Customer creation is part of that transaction. Partial reservations roll back; no backorder billing or dispatch on payment. One-step warehouses, untracked storable variants, ordered-quantity invoice policy, LKR company/pricelist only. Use Management for advanced routes, tracked goods, paid/dispatched returns.
@@ -33,3 +38,11 @@ Main f5ce8deb (run 47783722984) verified 23 frontend, 38 native and 9 browser/AP
 
 ## Dec 7 lead integration — follow-up verification
 PR #21 head 528a51537a5dd5f8e3e5536157554d9c9b33a0e6 verified Linux/Windows run 47820640525 (23 frontend, 38 native, 10 browser/API; session revocation) and merged at 7fe8aa9442e5f723afd0fa6143bb21d6b7c38006. PR #22 head 37aff6253eaae90d56d74b0c6bfa375c4360ffe3 verified Linux/Windows run 47820839300 (vendor payment contention and replay) and merged at 57e9ffed61fef48b67a165fba5e9f9f4836aa5f4. PR #23 exact production fix d8ba3327de01720872413c15f932e5df437964f9 passed Linux job 146647219931 in run 47824448729: 23 frontend, 38 native, 9 browser/API, committed factory journey, independent sales and employee checks, PDF and restore. Fresh audit: received 2000, consumed 1010+700, raw 290, produced 1000, scrapped 25, released/dispatched 975, second batch 700 held, one vendor bill, one customer invoice, four payments. Native lock contention and exact-key replay regression passed. Combined workflow retains both factory and vendor steps and all evidence logs; exact combined rerun required before merge. Owner UAT, private configuration, actual device/signing and launch gates remain. No deployment.
+
+### December 7 final follow-up — sales reporting
+
+Added role/company-scoped native linked payment history and date-filtered sales history (Asia/Colombo order date; current invoice balances, not historical snapshots). Payment values are full payment values, not allocations. Native regression covers duplicate payment, date filtering, pagination and unauthorized access. Paid/dispatched returns and comprehensive operator browser journeys remain engineering work; do not close #10 on this change alone.
+
+### December 7 follow-up — full order correction
+
+Manager-only full corrections use native return picking wizard (actual original delivery quantities/lots, direct warehouse return, no prior return/package/owner) and native posted reversal credit note. Remaining receivable reconciled without undoing existing payments; previously paid amounts remain customer credit, not automatic cash refund. Native order cancellation releases any undelivered reservations. Durable scoped existing sales intent and protected correction metadata on native order, with replay and native regression. Partial/damaged returns, refunds and complete device acceptance are not claimed. New native order fields require backup and disposable addon upgrade rehearsal before release.
