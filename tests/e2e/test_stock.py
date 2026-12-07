@@ -1,0 +1,221 @@
+"""Independent browser/API acceptance against a seeded, real Odoo instance."""
+import json
+import os
+import re
+import unittest
+from pathlib import Path
+from time import perf_counter
+from urllib.parse import urlparse
+
+from playwright.sync_api import expect, sync_playwright
+
+from deployment.qa_server import unavailable_server
+
+
+class StockAcceptance(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if os.environ.get("SAT_QA_DISPOSABLE") != "1":
+            raise RuntimeError("Use only a disposable QA database")
+        cls.url = os.environ.get("SAT_QA_URL", "http://127.0.0.1:8069")
+        if urlparse(cls.url).hostname not in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError("Use a local disposable server or local port forwarding")
+        cls.fixture = json.loads(Path(os.environ["SAT_QA_FIXTURE"]).read_text())
+        cls.password = os.environ["SAT_QA_PASSWORD"]
+        cls.pw = sync_playwright().start()
+        cls.addClassCleanup(cls.pw.stop)
+        cls.browser = cls.pw.chromium.launch(
+            executable_path=os.environ.get("SAT_QA_CHROMIUM") or None
+        )
+        cls.addClassCleanup(cls.browser.close)
+
+    def context(self, login=None, **options):
+        context = self.browser.new_context(base_url=self.url, **options)
+        self.addCleanup(context.close)
+        if login:
+            response = context.request.post("/web/session/authenticate", data={
+                "jsonrpc": "2.0", "method": "call",
+                "params": {"db": "saturday", "login": login, "password": self.password},
+                "id": 1,
+            })
+            self.assertEqual(response.status, 200)
+            self.assertTrue(response.json().get("result", {}).get("uid"),
+                            "Odoo authentication failed")
+        return context
+
+    def stock(self, context, **params):
+        f = self.fixture
+        return context.request.get("/sat/api/stock", params={
+            "template_id": f["template"], "warehouse_id": f["warehouse"],
+            "values": f'{f["small"]},{f["red"]},{f["type"]}',
+            **params,
+        })
+
+    def assert_stock(self, context):
+        response = self.stock(context)
+        self.assertEqual(response.status, 200)
+        self.assertIn("no-store", response.headers.get("cache-control", ""))
+        data = response.json()
+        self.assertEqual(data["count"], 1)
+        row = data["rows"][0]
+        self.assertEqual((row["id"], row["onHand"], row["reserved"], row["available"]),
+                         (self.fixture["variant"], 100, 25, 75))
+
+    def open_stock(self, context):
+        page = context.new_page()
+        page.goto("/sat/")
+        expect(page.get_by_role("heading", name="Stock finder")).to_be_visible()
+        page.get_by_role("combobox", name="Product", exact=True).select_option(str(self.fixture["template"]))
+        page.get_by_role("combobox", name="Warehouse", exact=True).select_option(str(self.fixture["warehouse"]))
+        page.get_by_role("combobox", name="QA Size", exact=True).select_option(label="4×4")
+        page.get_by_role("combobox", name="QA Colour", exact=True).select_option(label="Red")
+        page.get_by_role("combobox", name="QA Type", exact=True).select_option(label="Plain")
+        expect(page.get_by_role("row").filter(has_text="QA-RED-100")).to_be_visible()
+        expect(page.get_by_text("Available stock", exact=True)).to_be_visible()
+        return page
+
+    def test_st01_st02_real_api_and_read_only(self):
+        context = self.context("qa_stock")
+        self.assert_stock(context)
+        f = self.fixture
+        zero = self.stock(context, values=f'{f["large"]},{f["red"]},{f["type"]}')
+        self.assertEqual(zero.status, 200)
+        self.assertEqual(zero.json()["count"], 1)
+        self.assertEqual(zero.json()["rows"][0]["available"], 0)
+        absent = self.stock(context, values=f'{f["large"]},{f["black"]},{f["type"]}')
+        self.assertEqual(absent.status, 200)
+        self.assertEqual(absent.json()["rows"], [])
+        self.assertEqual(absent.json()["count"], 0)
+        for params in [
+            {"page": "0"}, {"page": "10001"}, {"page": "1.5"},
+            {"template_id": "0"}, {"warehouse_id": "-1"},
+            {"values": "abc"}, {"values": "1,,2"},
+            {"values": f'{f["small"]},{f["large"]}'},
+        ]:
+            with self.subTest(params=params):
+                self.assertEqual(self.stock(context, **params).status, 400)
+        self.assert_stock(context)
+
+    def test_st04_access_control(self):
+        anonymous = self.context()
+        response = self.stock(anonymous)
+        self.assertFalse(response.ok and "application/json" in
+                         response.headers.get("content-type", ""), "Anonymous stock disclosure")
+        denied = self.context("qa_denied")
+        for path in ["/sat/api/catalog", "/sat/api/attributes",
+                     "/sat/api/stock"]:
+            response = denied.request.get(path, params={
+                "template_id": self.fixture["template"],
+                "warehouse_id": self.fixture["warehouse"],
+            })
+            self.assertEqual(response.status, 403)
+        allowed = self.context("qa_stock")
+        self.assertEqual(self.stock(allowed, template_id=self.fixture["foreign_template"]).status, 404)
+        self.assertEqual(self.stock(allowed, warehouse_id=self.fixture["foreign_warehouse"]).status, 404)
+        catalog = allowed.request.get("/sat/api/catalog").json()
+        self.assertNotIn(self.fixture["foreign_template"], [x["id"] for x in catalog["templates"]])
+        self.assertNotIn(self.fixture["foreign_warehouse"], [x["id"] for x in catalog["warehouses"]])
+
+    def test_st02_ui_boundaries_and_filter_changes(self):
+        context = self.context("qa_stock")
+        page = self.open_stock(context)
+        quantity = page.get_by_label("Required quantity")
+        page.get_by_role("combobox", name="Warehouse", exact=True).select_option(str(self.fixture["warehouse"]))
+        expect(page.get_by_text("Available stock", exact=True)).to_be_visible()
+        for value, message in [("75", "Enough stock"), ("76", "Not enough stock")]:
+            quantity.fill(value)
+            expect(page.get_by_text(message, exact=True)).to_be_visible()
+        for value in ["0", "-1", "1.5", "9007199254740992", ""]:
+            quantity.fill(value)
+            expect(page.get_by_text("Enough stock", exact=True)).to_have_count(0)
+            expect(page.get_by_text("Not enough stock", exact=True)).to_have_count(0)
+        quantity.fill("1")
+        page.get_by_role("combobox", name="QA Size", exact=True).select_option(label="4×8")
+        expect(page.get_by_role("row").filter(has_text="QA-RED-ZERO")).to_be_visible()
+        expect(page.get_by_role("row").filter(has_text="QA-RED-100")).to_have_count(0)
+        expect(page.get_by_text("Not enough stock", exact=True)).to_be_visible()
+        page.get_by_role("combobox", name="QA Colour", exact=True).select_option(label="Black")
+        expect(page.get_by_text("No matching products.")).to_be_visible()
+        self.assert_stock(context)
+
+    def test_st04_offline_without_manual_refresh(self):
+        context = self.context("qa_stock")
+        page = self.open_stock(context)
+        page.get_by_label("Required quantity").fill("75")
+        expect(page.get_by_text("Enough stock", exact=True)).to_be_visible()
+        context.set_offline(True)
+        # Stale results must be explicitly marked offline without operator intervention.
+        expect(page.get_by_text(re.compile(r"offline|no connection|not connected", re.I))
+               .first).to_be_visible(timeout=5000)
+        expect(page.get_by_text("Enough stock", exact=True)).not_to_be_visible()
+        expect(page.get_by_role("button", name="Refresh")).to_be_disabled()
+        context.set_offline(False)
+        expect(page.get_by_label("Required quantity")).to_have_value("75")
+        expect(page.get_by_role("combobox", name="Product", exact=True)).to_have_value(str(self.fixture["template"]))
+        expect(page.get_by_role("row").filter(has_text="QA-RED-100")).to_be_visible()
+        expect(page.get_by_text("Enough stock", exact=True)).to_be_visible()
+
+    def test_st04_refresh_failure_and_recovery(self):
+        context = self.context("qa_stock", service_workers="block")
+        page = self.open_stock(context)
+        # Server-path failure while the browser still reports online.
+        page.route("**/sat/api/stock?**", lambda route: route.abort())
+        page.get_by_label("Required quantity").fill("75")
+        expect(page.get_by_text("Available stock", exact=True)).not_to_be_visible()
+        expect(page.get_by_role("alert")).to_be_visible()
+        expect(page.get_by_text("Available stock", exact=True)).not_to_be_visible()
+        page.unroute("**/sat/api/stock?**")
+        page.get_by_role("button", name="Refresh").click()
+        expect(page.get_by_role("row").filter(has_text="QA-RED-100")).to_be_visible()
+        self.assert_stock(context)
+
+    def test_st04_idle_expiry_and_refresh(self):
+        context = self.context("qa_stock")
+        page = self.open_stock(context)
+        page.get_by_label("Required quantity").fill("75")
+        expect(page.get_by_text("Enough stock", exact=True)).to_be_visible()
+        expect(page.get_by_text("Stock check expired. Refresh to check current stock.")).to_be_visible(timeout=35000)
+        expect(page.get_by_text("Enough stock", exact=True)).not_to_be_visible()
+        expect(page.get_by_text("Available stock", exact=True)).not_to_be_visible()
+        page.get_by_role("button", name="Refresh").click()
+        expect(page.get_by_text("Enough stock", exact=True)).to_be_visible()
+
+    def test_ui01_mobile_and_keyboard(self):
+        context = self.context("qa_stock", viewport={"width": 390, "height": 844},
+                               is_mobile=True, has_touch=True)
+        page = self.open_stock(context)
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        for label in ["Product", "Warehouse", "QA Size", "QA Colour", "QA Type"]:
+            expect(page.get_by_role("combobox", name=label, exact=True)).to_be_visible()
+        expect(page.get_by_label("Required quantity", exact=True)).to_be_visible()
+        page.get_by_label("Required quantity").focus()
+        page.keyboard.type("75")
+        expect(page.get_by_text("Enough stock", exact=True)).to_be_visible()
+        page.keyboard.press("Tab")
+        self.assertTrue(page.evaluate("document.activeElement !== document.body"))
+
+    def test_rel01_service_worker_offline_navigation(self):
+        context = self.context("qa_stock")
+        page = self.open_stock(context)
+        page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=15000)
+        manifest = page.locator('link[rel="manifest"]')
+        expect(manifest).to_have_count(1)
+        with unavailable_server(self.url):
+            page.reload()
+            expect(page.get_by_role("heading", name="No connection")).to_be_visible()
+            expect(page.get_by_text("Available stock", exact=True)).to_have_count(0)
+        page.get_by_role("button", name="Try again").click()
+        expect(page.get_by_role("heading", name="Stock finder")).to_be_visible()
+
+    def test_stock_api_latency_sample(self):
+        context = self.context("qa_stock")
+        samples = []
+        for _ in range(10):
+            start = perf_counter()
+            self.assert_stock(context)
+            samples.append(round((perf_counter() - start) * 1000, 1))
+        print("Stock API sequential latency (ms; not a load benchmark):", sorted(samples))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

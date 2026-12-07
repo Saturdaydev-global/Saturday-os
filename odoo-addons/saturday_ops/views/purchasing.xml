@@ -1,0 +1,174 @@
+<odoo>
+    <record id="raw_material_product_form" model="ir.ui.view">
+        <field name="name">saturday.raw.material.product.form</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="product.product_template_form_view"/>
+        <field name="arch" type="xml">
+            <field name="categ_id" position="after">
+                <field name="sat_raw_material"/>
+            </field>
+        </field>
+    </record>
+    <record id="raw_material_list" model="ir.ui.view">
+        <field name="name">saturday.raw.material.list</field>
+        <field name="priority" eval="90"/>
+        <field name="model">product.product</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="display_name" string="Material"/>
+                <field name="default_code"/>
+                <field name="uom_id"/>
+                <field name="qty_available" string="On hand"/>
+                <field name="free_qty" string="Available"/>
+            </list>
+        </field>
+    </record>
+    <record id="action_raw_materials" model="ir.actions.act_window">
+        <field name="name">Raw materials</field>
+        <field name="res_model">product.product</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="raw_material_list"/>
+        <field name="domain">[('sat_raw_material', '=', True)]</field>
+        <field name="context">{'default_sat_raw_material': True, 'default_type': 'consu', 'default_is_storable': True, 'default_purchase_ok': True, 'default_sale_ok': False, 'default_purchase_method': 'receive'}</field>
+    </record>
+    <record id="action_material_history" model="ir.actions.act_window">
+        <field name="name">Material stock history</field>
+        <field name="res_model">stock.move</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="stock.view_move_tree"/>
+        <field name="domain">[('product_id.product_tmpl_id.sat_raw_material', '=', True), ('state', '=', 'done')]</field>
+        <field name="context">{'create': False}</field>
+    </record>
+    <record id="receipt_evidence_form" model="ir.ui.view">
+        <field name="name">saturday.receipt.evidence.form</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="stock.view_picking_form"/>
+        <field name="arch" type="xml">
+            <field name="origin" position="after">
+                <field name="company_id" invisible="1"/>
+                <field name="sat_delivery_note" invisible="picking_type_code != 'incoming'" readonly="state in ('done', 'cancel')"/>
+                <field name="sat_supplier_representative" invisible="picking_type_code != 'incoming'" readonly="state in ('done', 'cancel')"/>
+                <field name="sat_receiving_employee_id" domain="[('company_id', '=', company_id)]" options="{'no_create': True, 'no_open': True}" invisible="picking_type_code != 'incoming'" readonly="state in ('done', 'cancel')"/>
+            </field>
+        </field>
+    </record>
+    <record id="action_supplier_profiles" model="ir.actions.act_window">
+        <field name="name">Suppliers</field>
+        <field name="res_model">res.partner</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('supplier_rank', '>', 0)]</field>
+        <field name="context">{'default_supplier_rank': 1, 'res_partner_search_mode': 'supplier'}</field>
+    </record>
+    <record id="utility_account_list" model="ir.ui.view">
+        <field name="name">saturday.utility.account.list</field>
+        <field name="model">saturday.utility.account</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name"/>
+                <field name="kind"/>
+                <field name="partner_id"/>
+                <field name="account_reference"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+            </list>
+        </field>
+    </record>
+    <record id="utility_account_form" model="ir.ui.view">
+        <field name="name">saturday.utility.account.form</field>
+        <field name="model">saturday.utility.account</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <group>
+                        <field name="name"/>
+                        <field name="kind"/>
+                        <field name="partner_id"/>
+                        <field name="account_reference"/>
+                        <field name="company_id" groups="base.group_multi_company"/>
+                        <field name="active"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_utility_accounts" model="ir.actions.act_window">
+        <field name="name">Utility accounts</field>
+        <field name="res_model">saturday.utility.account</field>
+        <field name="view_mode">list,form</field>
+    </record>
+    <record id="utility_bill_form" model="ir.ui.view">
+        <field name="name">saturday.utility.bill.form</field>
+        <field name="model">account.move</field>
+        <field name="inherit_id" ref="account.view_move_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//group[@id='header_left_group']" position="inside">
+                <field name="sat_utility_account_id" domain="[('company_id', '=', company_id)]" options="{'no_create': True}" invisible="move_type != 'in_invoice'" readonly="state != 'draft'" required="context.get('sat_utility_bill', False)"/>
+                <field name="sat_billing_month" invisible="not sat_utility_account_id" required="sat_utility_account_id" readonly="state != 'draft'" placeholder="First day of month"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="vendor_payment_intent_form" model="ir.ui.view">
+        <field name="name">saturday.vendor.payment.intent.form</field>
+        <field name="model">account.payment.register</field>
+        <field name="inherit_id" ref="account.view_account_payment_register_form"/>
+        <field name="arch" type="xml">
+            <field name="communication" position="after">
+                <field name="sat_vendor_intent_ref" invisible="partner_type != 'supplier' or payment_type != 'outbound'" required="partner_type == 'supplier' and payment_type == 'outbound'" placeholder="e.g. CASH-001"/>
+            </field>
+        </field>
+    </record>
+    <record id="vendor_payment_reference_form" model="ir.ui.view">
+        <field name="name">saturday.vendor.payment.reference.form</field>
+        <field name="model">account.payment</field>
+        <field name="inherit_id" ref="account.view_account_payment_form"/>
+        <field name="arch" type="xml">
+            <field name="memo" position="after">
+                <field name="sat_vendor_intent_ref" readonly="1" invisible="not sat_vendor_intent_ref"/>
+            </field>
+        </field>
+    </record>
+    <record id="vendor_payment_reference_search" model="ir.ui.view">
+        <field name="name">saturday.vendor.payment.reference.search</field>
+        <field name="model">account.payment</field>
+        <field name="inherit_id" ref="account.view_account_payment_search"/>
+        <field name="arch" type="xml">
+            <xpath expr="//search" position="inside">
+                <field name="sat_vendor_intent_ref"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="utility_bill_list" model="ir.ui.view">
+        <field name="name">saturday.utility.bill.list</field>
+        <field name="priority" eval="90"/>
+        <field name="model">account.move</field>
+        <field name="arch" type="xml">
+            <list create="1" delete="0">
+                <field name="name" string="Bill"/>
+                <field name="sat_utility_account_id"/>
+                <field name="sat_billing_month"/>
+                <field name="invoice_date_due" string="Due date"/>
+                <field name="currency_id" column_invisible="True"/>
+                <field name="amount_total" string="Bill amount"/>
+                <field name="amount_residual" string="Outstanding"/>
+                <field name="state"/>
+                <field name="payment_state"/>
+            </list>
+        </field>
+    </record>
+    <record id="action_utility_bills" model="ir.actions.act_window">
+        <field name="name">Utility bills</field>
+        <field name="res_model">account.move</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="utility_bill_list"/>
+        <field name="domain">[('move_type', '=', 'in_invoice'), ('sat_utility_account_id', '!=', False)]</field>
+        <field name="context" eval="{'default_move_type': 'in_invoice', 'default_currency_id': ref('base.LKR'), 'sat_utility_bill': True}"/>
+    </record>
+    <menuitem id="menu_purchasing" name="Saturday purchasing" sequence="45" groups="stock.group_stock_user,purchase.group_purchase_user,account.group_account_invoice"/>
+    <menuitem id="menu_materials" name="Raw materials" parent="menu_purchasing" action="action_raw_materials" groups="stock.group_stock_user"/>
+    <menuitem id="menu_material_history" name="Material stock history" parent="menu_purchasing" action="action_material_history" groups="stock.group_stock_user"/>
+    <menuitem id="menu_suppliers" name="Suppliers" parent="menu_purchasing" action="action_supplier_profiles" groups="purchase.group_purchase_user"/>
+    <menuitem id="menu_purchase_orders" name="Purchase orders" parent="menu_purchasing" action="purchase.purchase_form_action" groups="purchase.group_purchase_user"/>
+    <menuitem id="menu_receipts" name="Goods receiving" parent="menu_purchasing" action="stock.action_picking_tree_incoming" groups="stock.group_stock_user"/>
+    <menuitem id="menu_supplier_bills" name="Supplier bills and payments" parent="menu_purchasing" action="account.action_move_in_invoice_type" groups="account.group_account_invoice"/>
+    <menuitem id="menu_utility_accounts" name="Utility accounts" parent="menu_purchasing" action="action_utility_accounts" groups="account.group_account_invoice"/>
+    <menuitem id="menu_utility_bills" name="Utility bills" parent="menu_purchasing" action="action_utility_bills" groups="account.group_account_invoice"/>
+</odoo>
