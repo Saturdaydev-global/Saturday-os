@@ -116,8 +116,55 @@ for _ in range(2):
     })
     purchase.button_confirm()
     receipt_ids.append(purchase.picking_ids.id)
+# Separate company for the full purchasing/utility browser journey.
+buying_company = env["res.company"].create({"name": "QA Buying Company", "currency_id": currency.id})
+buy = env(context=dict(env.context, allowed_company_ids=[buying_company.id]))
+buy_warehouse = buy["stock.warehouse"].search([("company_id", "=", buying_company.id)], limit=1)
+assert buy_warehouse
+buy_warehouse.in_type_id.create_backorder = "ask"
+for login, groups in [
+    ("qa_buying", "base.group_partner_manager,stock.group_stock_user,purchase.group_purchase_user,account.group_account_invoice"),
+    ("qa_buying_manager", "base.group_partner_manager,stock.group_stock_manager,purchase.group_purchase_manager,account.group_account_manager"),
+]:
+    user = new_test_user(buy, login=login, groups="base.group_user," + groups, company_id=buying_company.id)
+    user.write({"password": password})
+
+def buying_account(code, kind, reconcile=False):
+    return buy["account.account"].create({
+        "name": "QA Buying " + code, "code": code, "account_type": kind,
+        "reconcile": reconcile, "company_ids": [Command.set(buying_company.ids)],
+    })
+
+buy_payable = buying_account("210000", "liability_payable", True)
+buy_receivable = buying_account("110000", "asset_receivable", True)
+buy_expense = buying_account("600000", "expense")
+buy_cash_account = buying_account("100000", "asset_cash")
+buy["ir.default"].set("res.partner", "property_account_payable_id", buy_payable.id, company_id=buying_company.id)
+buy["ir.default"].set("res.partner", "property_account_receivable_id", buy_receivable.id, company_id=buying_company.id)
+buy_purchase = buy["account.journal"].create({
+    "name": "QA Buying Purchases", "code": "QBP", "type": "purchase", "company_id": buying_company.id,
+})
+buy_cash = buy["account.journal"].create({
+    "name": "QA Buying Cash", "code": "QBC", "type": "cash", "company_id": buying_company.id,
+    "default_account_id": buy_cash_account.id,
+})
+buy_method = buy_cash.outbound_payment_method_line_ids[:1]
+buy_method.payment_account_id = buy_cash_account
+buy_raw = buy["product.product"].create({
+    "name": "QA Buying Cement", "type": "consu", "is_storable": True, "sat_raw_material": True,
+    "purchase_ok": True, "sale_ok": False, "purchase_method": "receive", "company_id": buying_company.id,
+    "property_account_expense_id": buy_expense.id, "supplier_taxes_id": [Command.clear()],
+})
+buy_service = buy["product.product"].create({
+    "name": "QA Buying Utility", "type": "service", "purchase_ok": True, "sale_ok": False,
+    "company_id": buying_company.id, "property_account_expense_id": buy_expense.id,
+    "supplier_taxes_id": [Command.clear()],
+})
+buy_employee = buy["hr.employee"].create({"name": "QA Buying Receiver", "company_id": buying_company.id})
 env.cr.commit()
 print(json.dumps({
+    "buying_warehouse": buy_warehouse.id, "buying_raw": buy_raw.id, "buying_service": buy_service.id,
+    "buying_employee": buy_employee.id, "buying_journal": buy_purchase.id, "buying_method": buy_method.id,
     "receipts": receipt_ids, "receiver": employee.id, "receiving_raw": raw.id,
     "template": template.id, "warehouse": warehouse.id, "variant": red.id,
     "small": sizes[0].id, "large": sizes[1].id, "red": colours[0].id,

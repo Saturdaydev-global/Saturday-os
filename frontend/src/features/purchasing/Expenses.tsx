@@ -6,14 +6,16 @@ type Bill=Named&{supplier:string;reference:string;date:string;due:string;state:s
 type Payment=Named&{reference:string;date:string;amount:number;currency:string;method:string;state:string;reconciled:boolean};
 type Purchase=Named&{status:string;snapshot:Record<string,number>};
 type Options={scope:string;csrf:string;canConfigure:boolean;accounts:Account[];suppliers:Named[];products:Named[];journals:Named[];methods:Named[];moreSuppliers:boolean;moreProducts:boolean};
+type DailyPayment=Payment&{supplier:string;journal:string};
 type Pending={action:string;payload:Record<string,unknown>};
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Colombo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const amount=(currency:string,value:number)=>currency+' '+value.toFixed(2);
 
-export function Expenses({canPurchase}:{canPurchase:boolean}){
+export function Expenses({canPurchase,purchasingRevision}:{canPurchase:boolean;purchasingRevision:number}){
  const [options,setOptions]=useState<Options>();
  const [bills,setBills]=useState<{rows:Bill[];more:boolean}>();
- const [page,setPage]=useState(1),[day,setDay]=useState(''),[utilityFilter,setUtilityFilter]=useState(0);
+ const [page,setPage]=useState(1),[day,setDay]=useState(''),[utilityFilter,setUtilityFilter]=useState(0),[supplierFilter,setSupplierFilter]=useState(0);
+ const [paymentDay,setPaymentDay]=useState(today),[paymentPage,setPaymentPage]=useState(1),[dailyPayments,setDailyPayments]=useState<{rows:DailyPayment[];more:boolean}>();
  const [refresh,setRefresh]=useState(0),[error,setError]=useState(''),[message,setMessage]=useState('');
  const [supplierSearch,setSupplierSearch]=useState(''),[productSearch,setProductSearch]=useState('');
  const [pending,setPending]=useState<Pending>(),[ready,setReady]=useState(false),[busy,setBusy]=useState(false);
@@ -43,17 +45,25 @@ export function Expenses({canPurchase}:{canPurchase:boolean}){
   const c=new AbortController();setBills(undefined);
   const params=new URLSearchParams({page:String(page),day});
   if(utilityFilter)params.set('utility_id',String(utilityFilter));
+  if(supplierFilter)params.set('supplier_id',String(supplierFilter));
   get<{rows:Bill[];more:boolean}>('/sat/api/expenses/history?'+params,c.signal)
    .then(data=>{if(!c.signal.aborted)setBills(data)}).catch(e=>{if(!c.signal.aborted)setError(e.message)});
   return()=>c.abort();
- },[page,day,utilityFilter,refresh]);
+ },[page,day,utilityFilter,supplierFilter,refresh]);
  useEffect(()=>{
   if(!canPurchase)return;
   const c=new AbortController();
   get<{rows:Purchase[];more:boolean}>('/sat/api/expenses/purchases?page='+purchasePage,c.signal)
    .then(data=>{if(!c.signal.aborted)setPurchases(data)}).catch(e=>{if(!c.signal.aborted)setError(e.message)});
   return()=>c.abort();
- },[canPurchase,purchasePage,refresh]);
+ },[canPurchase,purchasePage,refresh,purchasingRevision]);
+ useEffect(()=>{
+  if(!options?.canConfigure)return;
+  const c=new AbortController();setDailyPayments(undefined);
+  get<{rows:DailyPayment[];more:boolean}>('/sat/api/expenses/payment-report?'+new URLSearchParams({day:paymentDay,page:String(paymentPage)}),c.signal)
+    .then(data=>{if(!c.signal.aborted)setDailyPayments(data)}).catch(err=>{if(!c.signal.aborted)setError(err.message)});
+  return()=>c.abort();
+ },[options?.canConfigure,paymentDay,paymentPage,refresh]);
  async function open(id:number){
   setBill(undefined);setError('');
   try{const result=await get<Bill>('/sat/api/expenses/bill/'+id);
@@ -143,13 +153,23 @@ export function Expenses({canPurchase}:{canPurchase:boolean}){
     </tbody></table></div><p className="small">Amounts are full native payment values.</p>
    </section>}
    <h3>Vendor bill history{options.canConfigure?' / daily expense report':''}</h3>
-   <div className="filters"><label>Utility filter<select value={utilityFilter} onChange={e=>{setUtilityFilter(+e.target.value);setPage(1)}}><option value={0}>All supplier bills</option>{options.accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+   <div className="filters"><label>Find bill supplier<input value={supplierSearch} onChange={e=>{setSupplierFilter(0);setSupplier(0);setSupplierSearch(e.target.value);setPage(1)}}/></label>
+    <label>Bill supplier filter<select value={supplierFilter} onChange={e=>{setSupplierFilter(+e.target.value);setPage(1)}}><option value={0}>All suppliers</option>{options.suppliers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+    <label>Utility filter<select value={utilityFilter} onChange={e=>{setUtilityFilter(+e.target.value);setPage(1)}}><option value={0}>All supplier bills</option>{options.accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     {options.canConfigure&&<label>Posted invoice date<input type="date" value={day} onChange={e=>{setDay(e.target.value);setPage(1)}}/></label>}
    </div>
-   {bills?<><div className="table-wrap"><table><thead><tr><th>Bill / supplier</th><th>Utility / month</th><th>Issued / due</th><th>Total</th><th>Outstanding</th><th>State</th><th></th></tr></thead><tbody>
+   {bills?<><div className="table-wrap"><table aria-label="Vendor bill history"><thead><tr><th>Bill / supplier</th><th>Utility / month</th><th>Issued / due</th><th>Total</th><th>Outstanding</th><th>State</th><th></th></tr></thead><tbody>
     {bills.rows.map(b=><tr key={b.id}><td>{b.name}<br/>{b.supplier}<br/>{b.reference}</td><td>{b.utility||'—'} {b.month}</td><td>{b.date}<br/>{b.due}</td><td>{amount(b.currency,b.total)}</td><td>{amount(b.currency,b.outstanding)}</td><td>{b.state} / {b.paymentState}</td><td><button type="button" disabled={busy} className="secondary" onClick={()=>void open(b.id)}>Open</button></td></tr>)}
     {!bills.rows.length&&<tr><td colSpan={7}>No matching bills.</td></tr>}
    </tbody></table></div><div className="pagination"><button type="button" className="secondary" disabled={page===1} onClick={()=>setPage(n=>n-1)}>Previous bills</button><span>Page {page}</span><button type="button" className="secondary" disabled={!bills.more} onClick={()=>setPage(n=>n+1)}>Next bills</button></div></>:<p role="status">Loading vendor bills…</p>}
+   {options.canConfigure&&<section>
+    <h3>Daily supplier payments</h3><label>Payment report date<input type="date" value={paymentDay} onChange={e=>{setPaymentDay(e.target.value);setPaymentPage(1)}} required/></label>
+    <p className="small">Native outbound vendor payments by payment date. In-process payments are not confirmed bank settlement.</p>
+    {dailyPayments?<><div className="table-wrap"><table aria-label="Daily supplier payments"><thead><tr><th>Supplier</th><th>Voucher</th><th>Journal / method</th><th>Amount</th><th>State</th></tr></thead><tbody>
+      {dailyPayments.rows.map(p=><tr key={p.id}><td>{p.supplier}</td><td>{p.reference}</td><td>{p.journal} · {p.method}</td><td>{amount(p.currency,p.amount)}</td><td>{p.state}</td></tr>)}
+      {!dailyPayments.rows.length&&<tr><td colSpan={5}>No supplier payments on this date.</td></tr>}
+    </tbody></table></div><div className="pagination"><button type="button" className="secondary" disabled={paymentPage===1} onClick={()=>setPaymentPage(n=>n-1)}>Previous payments</button><span>Page {paymentPage}</span><button type="button" className="secondary" disabled={!dailyPayments.more} onClick={()=>setPaymentPage(n=>n+1)}>Next payments</button></div></>:<p role="status">Loading payment report…</p>}
+   </section>}
   </>}
  </section>
 }

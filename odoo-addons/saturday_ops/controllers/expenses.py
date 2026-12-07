@@ -128,6 +128,22 @@ class SaturdayExpenses(http.Controller):
         bills = env['account.move'].search(domain, order='invoice_date desc,id desc', offset=offset, limit=26)
         return json_response({'rows': [bill_row(b) for b in bills[:25]], 'more': len(bills) > 25})
 
+    @http.route('/sat/api/expenses/payment-report', type='http', auth='user', methods=['GET'])
+    def payment_report(self, day=None, page='1'):
+        env = require_invoicing(manager=True)
+        day = parse_day(day) if day else datetime.now(ZoneInfo('Asia/Colombo')).date()
+        offset = (parse_positive(page, 'page', maximum=10000) - 1) * 25
+        payments = env['account.payment'].search(company_domain() + [
+            ('partner_type', '=', 'supplier'), ('payment_type', '=', 'outbound'),
+            ('state', 'in', ['paid', 'in_process']), ('date', '=', day),
+        ], order='id desc', offset=offset, limit=26)
+        return json_response({'rows': [
+            {'id': p.id, 'name': p.name or '', 'supplier': p.partner_id.display_name,
+             'reference': p.sat_vendor_intent_ref or p.memo or '', 'amount': p.amount,
+             'currency': p.currency_id.name, 'date': str(p.date),
+             'method': p.payment_method_line_id.name, 'journal': p.journal_id.name,
+             'state': p.state} for p in payments[:25]], 'more': len(payments) > 25})
+
     @http.route('/sat/api/expenses/bill/<int:bill_id>', type='http', auth='user', methods=['GET'])
     def bill(self, bill_id):
         require_invoicing()
