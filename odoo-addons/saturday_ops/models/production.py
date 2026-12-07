@@ -23,7 +23,7 @@ class StockWarehouse(models.Model):
         stage = self.sat_material_stage_id
         if (not stage or stage.usage != 'internal' or stage.company_id != self.company_id
                 or stage == self.lot_stock_id
-                or stage.location_id != self.lot_stock_id or stage.scrap_location):
+                or stage.location_id != self.lot_stock_id):
             raise ValidationError('Configure a dedicated internal material staging location directly under warehouse stock.')
         return stage
 
