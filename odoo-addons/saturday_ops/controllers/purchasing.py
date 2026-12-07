@@ -179,7 +179,9 @@ class Purchasing(http.Controller):
         if scope != self._receipt_scope():
             return failure('Sign in to the original company and user.', 409)
         try:
-            data = json.loads(payload or '')
+            if not isinstance(payload, str) or len(payload) > 40000:
+                raise ValueError()
+            data = json.loads(payload)
             if not isinstance(data, dict) or type(data.get('receiptId')) is not int:
                 raise ValueError()
             note = data['deliveryNote'].strip()

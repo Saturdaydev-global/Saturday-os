@@ -87,6 +87,7 @@ export function Purchasing() {
   const [warehouse, setWarehouse] = useState(0);
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
+  const [reportRefresh, setReportRefresh] = useState(0);
   const [data, setData] = useState<PurchasingResult>();
   const [error, setError] = useState('');
   const [checkedAt, setCheckedAt] = useState('');
@@ -110,6 +111,7 @@ export function Purchasing() {
   }, [warehouse, page, refresh]);
 
   function changeWarehouse(id: number) {
+    if (id === data?.warehouseId) return;
     setData(undefined);
     setWarehouse(id);
     setPage(1);
@@ -161,8 +163,8 @@ export function Purchasing() {
           <span>Page {page}</span>
           <button className="secondary" disabled={page * data.pageSize >= data.count} onClick={() => {setData(undefined); setPage(p => p + 1)}}>Next</button>
         </div>
-        {!!data.warehouseId && data.canPurchase && <Receiving key={data.warehouseId} warehouseId={data.warehouseId} onReceived={()=>{const params=new URLSearchParams({warehouse_id:String(data.warehouseId),page:String(page)});get<PurchasingResult>(`/sat/api/purchasing?${params}`).then(result=>{if(result.warehouseId===data.warehouseId){setData(current=>current?.warehouseId===result.warehouseId&&current.page===result.page?result:current);setCheckedAt(new Date().toLocaleTimeString('en-LK',{hour:'2-digit',minute:'2-digit'}));}}).catch(()=>{setData(undefined);setRefresh(n=>n+1);});}}/>}
-        {!!data.warehouseId && <MaterialReport key={data.warehouseId} warehouseId={data.warehouseId} refresh={refresh}/>}
+        {!!data.warehouseId && data.canPurchase && <Receiving key={data.warehouseId} warehouseId={data.warehouseId} onReceived={()=>{setReportRefresh(n=>n+1);const params=new URLSearchParams({warehouse_id:String(data.warehouseId),page:String(page)});get<PurchasingResult>(`/sat/api/purchasing?${params}`).then(result=>{if(result.warehouseId===data.warehouseId){setData(current=>current?.warehouseId===result.warehouseId&&current.page===result.page?result:current);setCheckedAt(new Date().toLocaleTimeString('en-LK',{hour:'2-digit',minute:'2-digit'}));}}).catch(()=>{setData(undefined);setRefresh(n=>n+1);});}}/>}
+        {!!data.warehouseId && <MaterialReport key={data.warehouseId} warehouseId={data.warehouseId} refresh={refresh + reportRefresh}/>}
         <section style={{display: 'flex', flexWrap: 'wrap', gap: 12, margin: '24px 0'}}>
           <ActionLink label="Manage materials" action="saturday_ops.action_raw_materials"/>
           <ActionLink label="Stock movements" action="saturday_ops.action_material_history"/>
