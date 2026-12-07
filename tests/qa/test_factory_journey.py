@@ -200,6 +200,45 @@ class FactoryJourney(unittest.TestCase):
                 self.assertIsNot(result.get("recorded"), False)
         self.assertEqual(record(retry, dict(entry, rejected=26))[0], 409)
 
+        # Exercise the UI's saved exact request after a committed response was lost.
+        # The original concurrent API write and audit remain unchanged.
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                context = browser.new_context(base_url=origin, service_workers="block")
+                response = context.request.post("/web/session/authenticate", data={
+                    "jsonrpc": "2.0", "method": "call", "id": 4,
+                    "params": {"db": "saturday", "login": "qa_factory_worker", "password": password},
+                })
+                self.assertTrue(response.json().get("result", {}).get("uid"))
+                page = context.new_page()
+                page.goto("/sat/?production=1")
+                expect(page.get_by_role("button", name="Record production")).to_be_visible()
+                scope = context.request.get("/sat/api/production/options").json()["scope"]
+                page.evaluate("([key, value]) => localStorage.setItem(key, value)", [
+                    "sat.production.pending.v2:" + scope, json.dumps(entry),
+                ])
+                page.reload()
+                expect(page.get_by_role("button", name="Retry entry")).to_be_enabled()
+                def lose_response(route):
+                    response = route.fetch()
+                    self.assertEqual(response.status, 200)
+                    route.abort()
+                page.route("**/sat/api/production/record", lose_response)
+                page.get_by_role("button", name="Retry entry").click()
+                expect(page.get_by_role("alert")).to_be_visible()
+                page.close()
+                page = context.new_page()
+                page.goto("/sat/?production=1")
+                expect(page.get_by_role("button", name="Retry entry")).to_be_enabled()
+                page.get_by_role("button", name="Retry entry").click()
+                expect(page.get_by_text("Batch " + batch["name"] + " recorded.", exact=False)).to_be_visible()
+                expect(page.get_by_role("button", name="Retry entry")).to_have_count(0)
+                self.assertIsNone(page.evaluate("key => localStorage.getItem(key)", "sat.production.pending.v2:" + scope))
+                context.close()
+            finally:
+                browser.close()
+
         a, b = sales("a"), sales("b")
         stock(a, 0, 0)
 
