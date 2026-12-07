@@ -166,6 +166,48 @@ class TestProductionApi(HttpCase):
         self.assertEqual(self.available(self.finished, self.warehouse.lot_stock_id), 90)
         self.assertEqual(self.available(self.finished, self.hold), 0)
 
+    def test_material_issue_return_native_movements(self):
+        self.raw.write({'purchase_ok': True, 'sat_raw_material': True})
+        stage = self.env['stock.location'].create({
+            'name': 'Synthetic material staging', 'usage': 'internal',
+            'location_id': self.warehouse.lot_stock_id.id, 'company_id': self.company.id,
+        })
+        self.warehouse.sat_material_stage_id = stage
+        csrf = self.login(self.worker)
+        data = {'kind': 'material-transfer', 'requestKey': str(uuid4()), 'companyId': self.company.id,
+                'userId': self.worker.id, 'warehouseId': self.warehouse.id, 'productId': self.raw.id,
+                'employeeId': self.employee.id, 'direction': 'issue', 'quantity': 150}
+        def transfer(values):
+            return self.url_open('/sat/api/production/material-transfer', data={
+                'csrf_token': csrf, 'scope': self.scope, 'payload': json.dumps(values)})
+        first = transfer(data)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(transfer(data).json()['id'], first.json()['id'])
+        self.assertEqual(transfer(dict(data, quantity=151)).status_code, 409)
+        returned = dict(data, requestKey=str(uuid4()), direction='return', quantity=40)
+        self.assertEqual(transfer(dict(returned, quantity=151)).status_code, 400)
+        self.assertEqual(transfer(returned).status_code, 200)
+        self.assertEqual(transfer(returned).status_code, 200)
+        self.env.invalidate_all()
+        q = self.env['stock.quant']
+        self.assertEqual(q._get_available_quantity(self.raw, stage, strict=True), 110)
+        self.assertEqual(q._get_available_quantity(self.raw, self.warehouse.lot_stock_id, strict=True), 1890)
+        self.assertEqual(self.available(self.raw, self.warehouse.lot_stock_id), 2000)
+        moves = self.env['stock.move'].search([('sat_material_key', 'in', [data['requestKey'], returned['requestKey']])])
+        self.assertEqual(len(moves), 2)
+        self.assertTrue(all(m.state == 'done' for m in moves))
+        self.assertEqual(moves.filtered(lambda m: m.sat_material_direction == 'return').location_id, stage)
+        self.assertEqual(moves.filtered(lambda m: m.sat_material_direction == 'issue').location_dest_id, stage)
+        history = self.url_open('/sat/api/production/material-transfers', params={'warehouse_id': self.warehouse.id}).json()
+        self.assertEqual(len(history['rows']), 2)
+        self.assertEqual(history['materials'][0]['staged'], 110)
+        self.assertEqual(history['materials'][0]['stock'], 1890)
+        with self.assertRaises(AccessError):
+            moves.write({'sat_material_key': str(uuid4())})
+        self.authenticate(self.stock_user.login, self.stock_user.login)
+        self.assertEqual(self.url_open('/sat/api/production/material-transfers',
+                                       params={'warehouse_id': self.warehouse.id}).status_code, 403)
+
     def test_post_release_damage_native_lot_and_replay(self):
         csrf = self.login(self.worker)
         batch = self.record(csrf, self.entry(produced=100, rejected=5, damaged=0,

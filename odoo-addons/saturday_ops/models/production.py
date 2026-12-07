@@ -9,6 +9,24 @@ class StockWarehouse(models.Model):
         'stock.location', string='Production holding location', check_company=True,
         domain="[('usage', '=', 'internal'), ('company_id', '=', company_id)]")
 
+    sat_material_stage_id = fields.Many2one(
+        'stock.location', string='Material staging location', check_company=True,
+        domain="[('usage', '=', 'internal'), ('company_id', '=', company_id)]")
+
+    @api.constrains('sat_material_stage_id', 'lot_stock_id')
+    def _check_sat_material_stage(self):
+        for warehouse in self.filtered('sat_material_stage_id'):
+            warehouse._sat_check_material_stage()
+
+    def _sat_check_material_stage(self):
+        self.ensure_one()
+        stage = self.sat_material_stage_id
+        if (not stage or stage.usage != 'internal' or stage.company_id != self.company_id
+                or stage == self.lot_stock_id
+                or stage.location_id != self.lot_stock_id or stage.scrap_location):
+            raise ValidationError('Configure a dedicated internal material staging location directly under warehouse stock.')
+        return stage
+
     @api.constrains('sat_production_hold_id', 'lot_stock_id')
     def _check_sat_production_hold(self):
         for warehouse in self.filtered('sat_production_hold_id'):
@@ -120,3 +138,43 @@ class StockScrap(models.Model):
         if not self.env.user.has_group('mrp.group_mrp_manager'):
             raise AccessError('Manufacturing manager permission is required.')
         return super().create([vals])
+
+
+class StockMove(models.Model):
+    _inherit = 'stock.move'
+
+    sat_material_key = fields.Char(copy=False, readonly=True, index=True)
+    sat_material_hash = fields.Char(copy=False, readonly=True)
+    sat_material_direction = fields.Selection([('issue', 'Issue'), ('return', 'Return')], copy=False, readonly=True)
+    sat_material_warehouse_id = fields.Many2one('stock.warehouse', copy=False, readonly=True, check_company=True)
+    sat_material_employee_id = fields.Many2one('hr.employee.public', copy=False, readonly=True, check_company=True)
+
+    _sat_material_unique = models.Constraint('UNIQUE(company_id, sat_material_key)', 'Material request already recorded.')
+
+    @api.model
+    def _sat_material_metadata(self):
+        return dict.fromkeys(('sat_material_key', 'sat_material_hash', 'sat_material_direction',
+                             'sat_material_warehouse_id', 'sat_material_employee_id'), False)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        metadata = self._sat_material_metadata()
+        if any(metadata.keys() & vals.keys() for vals in vals_list):
+            raise AccessError('Record material transfers through the operator workflow.')
+        return super().create([dict(vals, **metadata) for vals in vals_list])
+
+    def write(self, vals):
+        if self._sat_material_metadata().keys() & vals.keys():
+            raise AccessError('Material transfer metadata cannot be edited.')
+        return super().write(vals)
+
+    @api.ondelete(at_uninstall=False)
+    def _sat_keep_material_transfer(self):
+        if self.filtered('sat_material_key'):
+            raise ValidationError('Use a native return movement instead of deleting a recorded material transfer.')
+
+    @api.model
+    def _sat_create_material_transfer(self, vals):
+        if not self.env.user.has_group('mrp.group_mrp_user'):
+            raise AccessError('Manufacturing permission is required.')
+        return super().create([dict(self._sat_material_metadata(), **vals)])
