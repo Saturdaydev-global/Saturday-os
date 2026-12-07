@@ -53,3 +53,8 @@ PR #21 head 528a51537a5dd5f8e3e5536157554d9c9b33a0e6 verified Linux/Windows run 
 ## Dec 7 final completion follow-up
 
 Scoped branch `work/dec7-purchasing-receipt-report` from verified main `f454459`. Added daily warehouse raw-material movement report using completed native stock move lines and Asia/Colombo date boundaries; React date filter and pagination. Added native partial receipt/backorder evidence and retry regression, plus report HTTP permission/date/quantity regression. No new dependencies, financial ledger or client-specific data. Local GitHub DNS and Docker unavailable; exact branch CI and browser report interaction are required before calling this verified. Supplier/receipt/bill/payment entry, expense report and utility operator UI remain outstanding.
+
+
+## Dec 7 receiving operator follow-up
+
+Branch `work/dec7-receiving` based on report PR #24. Adds native confirmed purchase receipt selection, evidence, actual quantity and explicit preserved backorder behavior. Uses the native receipt ID as the replay boundary, native evidence uniqueness and record locks; no separate ledger. Stores only the unresolved receipt/warehouse IDs in browser storage; users reopen the same receipt after interruption. Stock+purchase access required. Tracked/package/owner-specific transfers are intentionally excluded from this initial simple form and require native specialized transfer; ordinary untracked raw materials use the React form. Added native HTTP partial/replay and desktop/mobile browser checks; verification pending. Supplier/PO creation, expense reports, vendor bills/payment and utilities React entry remain outstanding.

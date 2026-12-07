@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -450,4 +451,61 @@ class TestPurchasingApi(HttpCase):
         self.assertEqual(self.url_open(url, params=dict(params, day='invalid')).status_code, 400)
         self.assertEqual(self.url_open(url, params={'warehouse_id': 2147483647}).status_code, 404)
         self.authenticate(self.other.login, self.other.login)
+        self.assertEqual(self.url_open(url, params=params).status_code, 403)
+
+
+    def test_operator_receives_partial_and_replays(self):
+        self.env.ref('base.LKR').active = True
+        buyer = new_test_user(self.env, login='sat_receipt_operator',
+                              groups='base.group_user,stock.group_stock_user,purchase.group_purchase_user')
+        supplier = self.env['res.partner'].create({'name': 'Synthetic receiving supplier'})
+        employee = self.env['hr.employee'].create({
+            'name': 'Synthetic receiving employee', 'company_id': self.env.company.id,
+        })
+        self.warehouse.in_type_id.create_backorder = 'ask'
+        order = self.env['purchase.order'].create({
+            'partner_id': supplier.id, 'currency_id': self.env.ref('base.LKR').id,
+            'picking_type_id': self.warehouse.in_type_id.id,
+            'order_line': [Command.create({
+                'product_id': self.material.id, 'product_qty': 100,
+                'product_uom_id': self.material.uom_id.id, 'price_unit': 10,
+                'date_planned': fields.Datetime.now(),
+            })],
+        })
+        order.button_confirm()
+        picking = order.picking_ids
+        self.authenticate(buyer.login, buyer.login)
+        url = '/sat/api/purchasing/receipts'
+        params = {'warehouse_id': self.warehouse.id}
+        response = self.url_open(url, params=params)
+        self.assertEqual(response.status_code, 200, response.text)
+        options = response.json()
+        selected = next(row for row in options['rows'] if row['id'] == picking.id)
+        self.assertTrue(selected['canReceive'])
+        entry = {'receiptId': picking.id, 'deliveryNote': 'SYNTH-OPERATOR-1',
+                 'representative': 'Synthetic rep', 'employeeId': employee.id,
+                 'quantities': {str(selected['moves'][0]['id']): 60}}
+        def receive(data):
+            return self.url_open('/sat/api/purchasing/receive', data={
+                'csrf_token': options['csrf'], 'scope': options['scope'], 'payload': json.dumps(data),
+            })
+        self.assertEqual(receive(dict(entry, deliveryNote='')).status_code, 400)
+        result = receive(entry)
+        self.assertEqual(result.status_code, 200, result.text)
+        receipt = result.json()
+        self.assertEqual(receipt['state'], 'done')
+        self.assertEqual(receipt['moves'][0]['quantity'], 60)
+        self.assertEqual(receive(entry).json()['id'], picking.id)
+        self.assertEqual(receive(dict(entry, deliveryNote='DIFFERENT')).status_code, 409)
+        backorder, = receipt['backorders']
+        second = self.url_open(url, params=dict(params, receipt_id=backorder['id'])).json()
+        self.assertEqual(second['moves'][0]['ordered'], 40)
+        self.assertEqual(second['deliveryNote'], '')
+        result = receive(dict(entry, receiptId=second['id'], deliveryNote='SYNTH-OPERATOR-2',
+                              quantities={str(second['moves'][0]['id']): 40}))
+        self.assertEqual(result.status_code, 200, result.text)
+        self.env.invalidate_all()
+        self.assertEqual(order.order_line.qty_received, 100)
+        self.assertEqual(len(order.picking_ids), 2)
+        self.authenticate(self.worker.login, self.worker.login)
         self.assertEqual(self.url_open(url, params=params).status_code, 403)
