@@ -2,6 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {get, type Named} from '../../api';
 import {formatQuantity} from '../../domain';
 import {Receiving} from './Receiving';
+import {Expenses} from './Expenses';
 
 interface MaterialRow extends Named {
   onHand: number;
@@ -165,6 +166,7 @@ export function Purchasing() {
         </div>
         {!!data.warehouseId && data.canPurchase && <Receiving key={`receipt-${data.warehouseId}`} warehouseId={data.warehouseId} onReceived={()=>{setReportRefresh(n=>n+1);const params=new URLSearchParams({warehouse_id:String(data.warehouseId),page:String(page)});get<PurchasingResult>(`/sat/api/purchasing?${params}`).then(result=>{if(result.warehouseId===data.warehouseId){setData(current=>current?.warehouseId===result.warehouseId&&current.page===result.page?result:current);setCheckedAt(new Date().toLocaleTimeString('en-LK',{hour:'2-digit',minute:'2-digit'}));}}).catch(()=>{setData(undefined);setRefresh(n=>n+1);});}}/>}
         {!!data.warehouseId && <MaterialReport key={`report-${data.warehouseId}`} warehouseId={data.warehouseId} refresh={refresh + reportRefresh}/>}
+        {data.canPay && <Expenses canPurchase={data.canPurchase}/>}
         <section style={{display: 'flex', flexWrap: 'wrap', gap: 12, margin: '24px 0'}}>
           <ActionLink label="Manage materials" action="saturday_ops.action_raw_materials"/>
           <ActionLink label="Stock movements" action="saturday_ops.action_material_history"/>
@@ -179,7 +181,7 @@ export function Purchasing() {
             <ActionLink label="Utility bills and payments" action="saturday_ops.action_utility_bills"/>
           </>}
         </section>
-        <p className="small">Transactions open in Odoo. Stock quantities are checked for the selected warehouse.</p>
+        <p className="small">Stock quantities are checked for the selected warehouse. Advanced configuration remains in Management.</p>
       </>}
     </main>
   </div>;

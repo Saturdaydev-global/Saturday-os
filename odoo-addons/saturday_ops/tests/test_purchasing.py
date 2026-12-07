@@ -509,3 +509,113 @@ class TestPurchasingApi(HttpCase):
         self.assertEqual(len(order.picking_ids), 2)
         self.authenticate(self.worker.login, self.worker.login)
         self.assertEqual(self.url_open(url, params=params).status_code, 403)
+
+
+@tagged('-at_install', 'post_install')
+class TestExpensesApi(HttpCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.lkr = cls.env.ref('base.LKR')
+        cls.lkr.active = True
+        cls.company = cls.env['res.company'].create({
+            'name': 'Synthetic LKR accounting', 'currency_id': cls.lkr.id})
+        cls.env = cls.env(context=dict(cls.env.context, allowed_company_ids=[cls.company.id]))
+        def account(code, kind, reconcile=False):
+            return cls.env['account.account'].create({
+                'name': code, 'code': code, 'account_type': kind,
+                'company_ids': [Command.set(cls.company.ids)], 'reconcile': reconcile,
+            })
+        cls.payable = account('200000', 'liability_payable', True)
+        cls.expense = account('600000', 'expense')
+        cls.cash_account = account('100000', 'asset_cash')
+        cls.purchase_journal = cls.env['account.journal'].create({
+            'name': 'Synthetic purchases', 'code': 'SPUR', 'type': 'purchase',
+            'company_id': cls.company.id,
+        })
+        cls.cash = cls.env['account.journal'].create({
+            'name': 'Synthetic cash', 'code': 'SCAS', 'type': 'cash',
+            'company_id': cls.company.id, 'default_account_id': cls.cash_account.id,
+        })
+        cls.cash.outbound_payment_method_line_ids.payment_account_id = cls.cash_account
+        cls.supplier = cls.env['res.partner'].create({
+            'name': 'Synthetic utility supplier', 'company_id': cls.company.id,
+            'property_account_payable_id': cls.payable.id,
+        })
+        cls.utility = cls.env['saturday.utility.account'].create({
+            'name': 'Synthetic water', 'kind': 'water', 'company_id': cls.company.id,
+            'partner_id': cls.supplier.id, 'account_reference': 'TEST-UTILITY',
+        })
+
+        cls.product = cls.env['product.product'].create({
+            'name': 'Synthetic utility expense', 'type': 'service', 'purchase_ok': True,
+            'company_id': cls.company.id, 'property_account_expense_id': cls.expense.id,
+            'supplier_taxes_id': [Command.clear()],
+        })
+        cls.operator = new_test_user(cls.env, login='sat_expenses_operator',
+            groups='base.group_user,account.group_account_invoice', company_id=cls.company.id,
+            company_ids=[Command.set(cls.company.ids)])
+        cls.manager = new_test_user(cls.env, login='sat_expenses_manager',
+            groups='base.group_user,account.group_account_manager', company_id=cls.company.id,
+            company_ids=[Command.set(cls.company.ids)])
+        cls.denied = new_test_user(cls.env, login='sat_expenses_denied',
+            groups='base.group_user,stock.group_stock_user', company_id=cls.company.id,
+            company_ids=[Command.set(cls.company.ids)])
+
+    def login(self, user):
+        self.authenticate(user.login, user.login)
+        response = self.url_open('/sat/api/expenses/options')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.options = response.json()
+
+    def write_expense(self, action, data):
+        return self.url_open('/sat/api/expenses/write/' + action, data={
+            'csrf_token': self.options['csrf'], 'scope': self.options['scope'], 'payload': json.dumps(data)})
+
+    def committed(self, action, data):
+        response = self.write_expense(action, data)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()['result']
+
+    def test_utility_account_bill_and_partial_full_payment(self):
+        self.login(self.operator)
+        self.assertFalse(self.options['canConfigure'])
+        config = {'name': 'Synthetic additional utility', 'kind': 'electricity',
+                  'reference': 'SYNTH-ACCOUNT', 'supplierId': self.supplier.id}
+        self.assertEqual(self.write_expense('utility', config).status_code, 403)
+        self.login(self.manager)
+        self.assertTrue(self.options['canConfigure'])
+        account = self.committed('utility', config)
+        self.assertEqual(self.committed('utility', config)['id'], account['id'])
+        self.login(self.operator)
+        values = {'accountId': account['id'], 'productId': self.product.id, 'journalId': self.purchase_journal.id,
+                  'month': '2026-12-01', 'date': '2026-12-01', 'due': '2026-12-20',
+                  'reference': 'SYNTH-UTILITY-BILL', 'net': '1000.00'}
+        bill = self.committed('bill', values)
+        self.assertEqual(bill['state'], 'draft')
+        self.assertEqual(bill['total'], 1000)
+        self.assertEqual(self.committed('bill', values)['id'], bill['id'])
+        self.assertEqual(self.write_expense('bill', dict(values, net='1100')).status_code, 409)
+        post = {'billId': bill['id'], 'reference': values['reference'], 'date': values['date'],
+                'due': values['due'], 'total': '1000.00'}
+        bill = self.committed('post', post)
+        self.assertEqual(bill['outstanding'], 1000)
+        self.assertEqual(self.committed('post', post)['id'], bill['id'])
+        pay = {'billId': bill['id'], 'amount': '300', 'date': '2026-12-02',
+               'methodId': self.cash.outbound_payment_method_line_ids[:1].id, 'reference': 'SYNTH-PAY-1'}
+        self.assertEqual(self.committed('payment', pay)['outstanding'], 700)
+        self.assertEqual(self.committed('payment', pay)['outstanding'], 700)
+        self.assertEqual(self.write_expense('payment', dict(pay, amount='301')).status_code, 409)
+        final = dict(pay, amount='700', reference='SYNTH-PAY-2')
+        self.assertEqual(self.committed('payment', final)['outstanding'], 0)
+        self.assertEqual(self.committed('payment', final)['outstanding'], 0)
+        history = self.url_open('/sat/api/expenses/bill/' + str(bill['id'])).json()
+        self.assertEqual(len(history['payments']), 2)
+        self.assertEqual(history['due'], values['due'])
+        self.assertEqual(self.url_open('/sat/api/expenses/history?day=2026-12-01').status_code, 403)
+        self.login(self.manager)
+        report = self.url_open('/sat/api/expenses/history?day=2026-12-01').json()
+        self.assertIn(bill['id'], [row['id'] for row in report['rows']])
+        self.authenticate(self.denied.login, self.denied.login)
+        self.assertEqual(self.url_open('/sat/api/expenses/history').status_code, 403)
+
