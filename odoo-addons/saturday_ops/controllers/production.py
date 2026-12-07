@@ -450,3 +450,120 @@ class SaturdayProduction(http.Controller):
             if exc.diag.constraint_name and 'sat_damage_unique' in exc.diag.constraint_name:
                 return failure('Damage request is being recorded. Retry the same key.', 409)
             raise
+
+
+    @http.route('/sat/api/production/material-transfers', type='http', auth='user', methods=['GET'])
+    def material_transfers(self, warehouse_id=None, page='1'):
+        require_production()
+        env = request.env
+        warehouse = current_record('stock.warehouse', warehouse_id, 'Warehouse')
+        page = parse_positive(page, 'page', maximum=10000)
+        stage = warehouse.sat_material_stage_id
+        if stage:
+            warehouse._sat_check_material_stage()
+        products = env['product.product']
+        domain = [('company_id', 'in', [False, env.company.id]), ('sat_raw_material', '=', True),
+                  ('is_storable', '=', True), ('tracking', '=', 'none')]
+        def free(product, location):
+            return env['stock.quant']._get_available_quantity(product, location, strict=True)
+        moves = env['stock.move'].search([
+            ('company_id', '=', env.company.id), ('sat_material_key', '!=', False),
+            ('sat_material_warehouse_id', '=', warehouse.id), ('state', '=', 'done'),
+        ], order='id desc', limit=51, offset=(page - 1) * 50)
+        return json_response({
+            'configured': bool(stage), 'stage': stage.display_name or '',
+            'materials': [{'id': p.id, 'name': p.display_name, 'unit': p.uom_id.name,
+                           'stock': free(p, warehouse.lot_stock_id), 'staged': free(p, stage)}
+                          for p in products.search(domain, order='name,id', limit=500)] if stage else [],
+            'rows': [{'id': m.id, 'name': m.product_id.display_name, 'date': str(m.date),
+                      'direction': m.sat_material_direction, 'quantity': m.quantity,
+                      'unit': m.product_uom.name, 'employee': m.sat_material_employee_id.name,
+                      'reference': m.origin or ''} for m in moves[:50]],
+            'more': len(moves) > 50,
+        })
+
+    @http.route('/sat/api/production/material-transfer', type='http', auth='user', methods=['POST'], csrf=True)
+    def material_transfer(self, payload=None, scope=None, **kwargs):
+        require_production()
+        env = request.env
+        try:
+            if not isinstance(payload, str) or len(payload) > 4000:
+                raise ValueError()
+            data = json.loads(payload)
+            if not isinstance(data, dict) or data.get('kind') != 'material-transfer':
+                raise ValueError()
+            key = str(UUID(data['requestKey']))
+            signature = hashlib.sha256(json.dumps(data, sort_keys=True, allow_nan=False).encode()).hexdigest()
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return failure('Invalid material transfer request.', 400)
+        if scope != production_scope() or data.get('companyId') != env.company.id or data.get('userId') != env.uid:
+            return failure('Sign in to the original company and user before retrying.', 409)
+        receipt = {'requestKey': key, 'scope': scope}
+        try:
+            with env.cr.savepoint():
+                moves = env['stock.move']
+                previous = moves.search([('company_id', '=', env.company.id), ('sat_material_key', '=', key)], limit=1)
+                if previous:
+                    if previous.sat_material_hash != signature or previous.state != 'done':
+                        raise Conflict('Request key already used with different data.')
+                    return json_response(dict(receipt, id=previous.id, name=previous.origin, recorded=True))
+                warehouse = current_record('stock.warehouse', data.get('warehouseId'), 'Warehouse')
+                product = current_record('product.product', data.get('productId'), 'Material', shared=True)
+                employee = current_record('hr.employee.public', data.get('employeeId'), 'Employee')
+                if not product.sat_raw_material or not product.is_storable or product.tracking != 'none':
+                    raise BadRequest('Select an untracked stockable raw material.')
+                direction = data.get('direction')
+                qty = quantity(data.get('quantity'), 'material quantity')
+                if direction not in ('issue', 'return') or qty <= 0 or abs(product.uom_id.round(qty) - qty) > 1e-8:
+                    raise BadRequest('Enter a positive material quantity in the configured unit.')
+                stage = warehouse._sat_check_material_stage()
+                source, dest = (warehouse.lot_stock_id, stage) if direction == 'issue' else (stage, warehouse.lot_stock_id)
+                product.check_access('read')
+                if product.try_lock_for_update() != product:
+                    raise Conflict('Material is being used by another request. Retry.')
+                quant = env['stock.quant']
+                quants = quant.search([
+                    ('company_id', '=', env.company.id), ('product_id', '=', product.id),
+                    ('location_id', 'in', (source | dest).ids),
+                ], order='id')
+                if quants.try_lock_for_update() != quants:
+                    raise Conflict('Material stock is being updated. Retry.')
+                before = quant._get_available_quantity(product, source, strict=True)
+                after = quant._get_available_quantity(product, dest, strict=True)
+                if product.uom_id.compare(before, qty) < 0:
+                    raise ValidationError('Insufficient unreserved material at the selected source.')
+                ref = 'Material %s %s' % (direction, key)
+                move = moves._sat_create_material_transfer({
+                    'company_id': env.company.id, 'product_id': product.id,
+                    'product_uom': product.uom_id.id, 'product_uom_qty': qty,
+                    'location_id': source.id, 'location_dest_id': dest.id, 'origin': ref,
+                    'sat_material_key': key, 'sat_material_hash': signature,
+                    'sat_material_direction': direction, 'sat_material_warehouse_id': warehouse.id,
+                    'sat_material_employee_id': employee.id,
+                })
+                move._action_confirm(merge=False)
+                reserved = move._update_reserved_quantity(qty, source, strict=True)
+                if (product.uom_id.compare(reserved, qty) != 0 or product.uom_id.compare(move.quantity, qty) != 0
+                        or any(line.location_id != source or line.location_dest_id != dest or line.lot_id
+                               or line.package_id or line.owner_id for line in move.move_line_ids)):
+                    raise ValidationError('Native reservation did not match the exact source and destination.')
+                move.picked = True
+                move._action_done(cancel_backorder=True)
+                if (move.state != 'done' or product.uom_id.compare(move.quantity, qty) != 0
+                        or product.uom_id.compare(quant._get_available_quantity(product, source, strict=True), before - qty) != 0
+                        or product.uom_id.compare(quant._get_available_quantity(product, dest, strict=True), after + qty) != 0):
+                    raise ValidationError('Material issue/return did not reconcile.')
+                result = dict(receipt, id=move.id, name=ref, recorded=True)
+            return json_response(result)
+        except AccessError:
+            return failure('Manufacturing and native inventory permissions are required.', 403)
+        except Conflict as exc:
+            return failure(exc.description, exc.code)
+        except (BadRequest, NotFound) as exc:
+            return failure(exc.description, exc.code, recorded=False, **receipt)
+        except (UserError, ValidationError) as exc:
+            return failure(str(exc), 400, recorded=False, **receipt)
+        except IntegrityError as exc:
+            if exc.diag.constraint_name and 'sat_material_unique' in exc.diag.constraint_name:
+                return failure('Request is being recorded. Retry with the same key.', 409)
+            raise

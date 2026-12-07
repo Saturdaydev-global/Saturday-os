@@ -8,7 +8,11 @@ export interface ProductionEntry {
 export interface DamageEntry {
   kind:'damage'; requestKey:string; companyId:number; userId:number; batchId:number; quantity:number;
 }
-export type Entry = ProductionEntry | DamageEntry;
+export interface MaterialTransferEntry {
+  kind:'material-transfer'; requestKey:string; companyId:number; userId:number;
+  warehouseId:number; productId:number; employeeId:number; direction:'issue'|'return'; quantity:number;
+}
+export type Entry = ProductionEntry | DamageEntry | MaterialTransferEntry;
 
 export class RequestError extends Error {
   readonly recordedFalse: boolean;
@@ -28,6 +32,13 @@ export function parseEntry(raw: string): Entry {
   const entry = value as Record<string, unknown>;
   const positive = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
   const nonnegative = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  if(entry.kind==='material-transfer'){
+    if(typeof entry.requestKey!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(entry.requestKey)
+       || !['companyId','userId','warehouseId','productId','employeeId'].every(key=>positive(entry[key]))
+       || !['issue','return'].includes(String(entry.direction)) || typeof entry.quantity!=='number'
+       || !Number.isFinite(entry.quantity) || entry.quantity<=0)throw new Error('Invalid pending material transfer.');
+    return value as MaterialTransferEntry;
+  }
   if(entry.kind==='damage'){
     if(typeof entry.requestKey!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(entry.requestKey)
        || !['companyId','userId','batchId','quantity'].every(key=>positive(entry[key])))throw new Error('Invalid pending damage entry.');
@@ -83,7 +94,7 @@ export async function executePending<T>(storage: Storage, scope: string, entry: 
 }
 
 export async function sendEntry(entry: Entry, csrf: string, scope: string): Promise<{id: number; name: string}> {
-  const response = await fetch('/sat/api/production/'+(entry.kind==='damage'?'damage':'record'), {
+  const response = await fetch('/sat/api/production/'+(entry.kind??'record'), {
     method: 'POST', credentials: 'same-origin', cache: 'no-store',
     body: new URLSearchParams({csrf_token: csrf, payload: JSON.stringify(entry), scope}),
     headers: {Accept: 'application/json'},
