@@ -279,6 +279,10 @@ class FactoryJourney(unittest.TestCase):
             self.assertTrue(response.read().startswith(b"%PDF-"))
         # Distinct production requests now compete for the remaining 990 units.
         # A winning second batch stays held, so finished stock remains unsaleable.
+        status, materials = a.request("/sat/api/purchasing?" + urlencode({"warehouse_id": f["warehouse"]}))
+        self.assertEqual(status, 200, materials)
+        raw_row = next(row for row in materials["rows"] if row["id"] == f["raw"])
+        self.assertEqual((raw_row["onHand"], raw_row["available"]), (990, 990))
         competing = [
             dict(entry, requestKey=str(uuid4()), produced=700, rejected=0,
                  materials={str(f["bom_line"]): 700})
