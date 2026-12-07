@@ -37,7 +37,7 @@ for login, groups in (
     user = new_test_user(env, login=login, groups="base.group_user" + ("," + groups if groups else ""),
                          company_id=company.id)
     user.write({"password": password})
-foreign = new_test_user(env.with_company(main_company), login="qa_factory_foreign",
+foreign = new_test_user(env(context=dict(env.context, allowed_company_ids=[main_company.id])), login="qa_factory_foreign",
                         groups="base.group_user,stock.group_stock_user", company_id=main_company.id)
 foreign.write({"password": password})
 

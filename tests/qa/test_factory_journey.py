@@ -11,6 +11,8 @@ from urllib.parse import urlencode, urlparse
 from urllib.request import build_opener, HTTPCookieProcessor
 from uuid import uuid4
 
+from playwright.sync_api import expect, sync_playwright
+
 from test_sales_concurrency import Session
 
 
@@ -211,6 +213,31 @@ class FactoryJourney(unittest.TestCase):
         self.assertEqual(release(manager, batch["id"])[1]["saleable"], 975)
         stock(a, 975, 975)
 
+        # Disconnect the real browser after seeing this exact released lot.
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                context = browser.new_context(base_url=origin, service_workers="block")
+                response = context.request.post("/web/session/authenticate", data={
+                    "jsonrpc": "2.0", "method": "call", "id": 3,
+                    "params": {"db": "saturday", "login": "qa_factory_sales_a", "password": password},
+                })
+                self.assertTrue(response.json().get("result", {}).get("uid"))
+                page = context.new_page()
+                page.goto("/sat/")
+                page.get_by_role("combobox", name="Product", exact=True).select_option(str(f["template"]))
+                page.get_by_role("combobox", name="Warehouse", exact=True).select_option(str(f["warehouse"]))
+                page.get_by_label("Required quantity").fill("975")
+                expect(page.get_by_text("Enough stock", exact=True)).to_be_visible()
+                context.set_offline(True)
+                expect(page.get_by_text("Enough stock", exact=True)).to_have_count(0)
+                expect(page.get_by_role("button", name="Refresh")).to_be_disabled()
+                context.set_offline(False)
+                expect(page.get_by_text("Enough stock", exact=True)).to_be_visible()
+                context.close()
+            finally:
+                browser.close()
+
         intents = [intent(975), intent(975)]
         results = race(lambda client, payload: client.post("generate", payload),
                        [(a, intents[0]), (b, intents[1])])
@@ -250,6 +277,26 @@ class FactoryJourney(unittest.TestCase):
             self.assertEqual(response.status, 200)
             self.assertIn("application/pdf", response.headers.get("Content-Type", ""))
             self.assertTrue(response.read().startswith(b"%PDF-"))
+        # Distinct production requests now compete for the remaining 990 units.
+        # A winning second batch stays held, so finished stock remains unsaleable.
+        competing = [
+            dict(entry, requestKey=str(uuid4()), produced=700, rejected=0,
+                 materials={str(f["bom_line"]): 700})
+            for _ in range(2)
+        ]
+        results = race(record, [(worker, competing[0]), (retry, competing[1])])
+        self.assertEqual(sum(status == 200 for status, _ in results), 1, results)
+        self.assertTrue(all(status in (200, 400, 409) for status, _ in results), results)
+        loser = next(i for i, result in enumerate(results) if result[0] != 200)
+        status, rejected = record(retry, competing[loser])
+        self.assertEqual(status, 400, rejected)
+        self.assertFalse(rejected["recorded"])
+        stock(a, 0, 0)
+        self.assertEqual(a.post("generate", intent(1))[0], 409)
+        status, materials = a.request("/sat/api/purchasing?" + urlencode({"warehouse_id": f["warehouse"]}))
+        self.assertEqual(status, 200, materials)
+        raw_row = next(row for row in materials["rows"] if row["id"] == f["raw"])
+        self.assertEqual((raw_row["onHand"], raw_row["available"]), (290, 290))
         print("Committed factory journey passed")
 
 
