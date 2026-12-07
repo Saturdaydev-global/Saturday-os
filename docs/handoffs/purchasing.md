@@ -1,5 +1,9 @@
 # Purchasing and expenses — 2026-12-07
 
+## Latest candidate status
+
+#30 resolved head Linux 27/45/11 green; Windows running. #32 resolved head 48dd32a run 47877825629; #34 supplier filter, daily payment report and full purchasing browser tests head 93fefa7 run 47877919828. Both pending. See lead handoff for exact evidence; BUY-01/UTIL-01 open.
+
 ## Latest lead checkpoint — Dec 7
 
 #24 and #26 merged (CI 47867359124 and 47872606472). Daily material movement report and ordinary raw material receiving/backorders passed native and real desktop/mobile tests. #30 previous head green (47872640332); new merge-resolution head a34d53057b04649ad913ff039bedd29e44fdabae CI 47876238297 pending. #32 supplier/PO/history Linux green (47874766412, 27/46/11), Windows pending and depends on #30. Full supplier/expense browser journey, daily cash-date reporting and applicable tracked/package handling remain engineering work, not client blockers. BUY-01 and UTIL-01 not closed. See [lead handoff](../HANDOFF.md). No deployment.
