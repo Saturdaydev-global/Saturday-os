@@ -44,3 +44,6 @@ PR #19 merged into main at 9536f26. PR #20 on work/integration combines the seve
 ## Merge completion — Dec 7
 
 All eight formerly open PRs (#1–5, #7–8, #20) merged through db89b37; design #19 merged earlier. Zero open PRs at inspection. Linux combined verification green (47781584210, job 146501634988); previous unchanged Windows packaging succeeded (47777900967), exact repeat still running at observation. Main CI follows the merge. No client release or deployment approval; keep release acceptance issues open. See HANDOFF.md for evidence and outstanding gates.
+
+## Dec 7 acceptance follow-up
+Main f5ce8deb Verify run 47783722984: Linux checks and unsigned Windows passed. #6 PR #21 adds revoked-session regression; #11 PR #22 wires the existing independent vendor payment probe. #9/#10 committed factory journey and native audit on test/committed-factory-journey. New CI evidence pending; no issue closure or production launch. Remaining client policies and UI/device acceptance are unchanged.
