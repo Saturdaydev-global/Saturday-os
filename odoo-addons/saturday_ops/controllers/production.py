@@ -8,7 +8,7 @@ from psycopg2 import IntegrityError
 from odoo import Command, fields, http
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.http import request
-from werkzeug.exceptions import BadRequest, Forbidden, NotFound
+from werkzeug.exceptions import BadRequest, Conflict, Forbidden, NotFound
 
 from .operations import json_response, parse_positive
 
@@ -156,6 +156,9 @@ class SaturdayProduction(http.Controller):
             return json_response(result)
         except AccessError:
             return failure('Manufacturing permission is required.', 403)
+        except Conflict as exc:
+            # Another session may have committed the same key. Preserve it for replay.
+            return failure(exc.description, exc.code)
         except (BadRequest, NotFound) as exc:
             return failure(exc.description, exc.code, recorded=False)
         except (UserError, ValidationError) as exc:
@@ -185,6 +188,34 @@ class SaturdayProduction(http.Controller):
         if not isinstance(actual, dict) or set(actual) != {str(r['id']) for r in expected}:
             raise BadRequest('Enter actual consumption for every BOM line.')
         actual = {int(k): quantity(v, 'material consumption') for k, v in actual.items()}
+        # Serialize competing requests against the native stock rows before MRP
+        # reserves or consumes anything. Product locks also cover absent quants.
+        lines = env['mrp.bom.line'].browse(sorted(actual))
+        products = (lines.product_id | product).sorted('id')
+        products.check_access('read')
+        if products.try_lock_for_update() != products:
+            raise Conflict('Stock is being used by another request. Retry.')
+        quants = env['stock.quant'].search([
+            ('company_id', '=', env.company.id),
+            ('product_id', 'in', lines.product_id.ids),
+            ('location_id', 'child_of', warehouse.lot_stock_id.id),
+        ], order='id')
+        if quants.try_lock_for_update() != quants:
+            raise Conflict('Material stock is being updated by another request. Retry.')
+        # Sum actual consumption in the component stock UoM, including BOMs
+        # that use the same component on multiple lines.
+        required = {}
+        for line in lines:
+            component = line.product_id
+            value = actual[line.id]
+            if abs(line.product_uom_id.round(value) - value) > 1e-8:
+                raise ValidationError('Material quantity does not match its unit precision.')
+            required[component] = required.get(component, 0) + line.product_uom_id._compute_quantity(
+                value, component.uom_id, round=False)
+        for component, needed in required.items():
+            available = env['stock.quant']._get_available_quantity(component, warehouse.lot_stock_id)
+            if component.uom_id.compare(available, needed) < 0:
+                raise ValidationError(f'Insufficient available material: {component.display_name}.')
         # Generate a fresh native lot in the same transaction as the MO.
         # Use a fresh name even on racing duplicate requests; the MO key decides
         # which transaction wins and the losing lot rolls back.
