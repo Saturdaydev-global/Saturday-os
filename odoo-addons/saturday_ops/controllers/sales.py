@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 from uuid import UUID
 
-from odoo import Command, http
+from odoo import Command, fields, http
 from odoo.exceptions import AccessError, UserError
 from odoo.http import request, content_disposition
 from odoo.tools import float_compare
@@ -23,6 +23,11 @@ def require_sales():
     )):
         raise Forbidden('Sales, inventory and invoicing access are required.')
     return env
+
+
+def can_correct(env):
+    return all(env.user.has_group(group) for group in (
+        'sales_team.group_sale_manager', 'stock.group_stock_manager', 'account.group_account_manager'))
 
 
 def positive(value):
@@ -136,7 +141,9 @@ def fully_reserved(order):
 def summary(order):
     invoice = invoice_for(order)
     pickings = outgoing(order)
-    if order.state == 'cancel':
+    if order.sat_correction_key:
+        fulfillment = 'returned' if order.sat_return_done else 'corrected'
+    elif order.state == 'cancel':
         fulfillment = 'cancelled'
     elif pickings and all(p.state == 'done' for p in pickings):
         fulfillment = 'dispatched'
@@ -144,7 +151,12 @@ def summary(order):
         fulfillment = 'reserved'
     else:
         fulfillment = 'not fully reserved'
+    credit = order.sat_credit_note_id
+    if credit:
+        credit.check_access('read')
     return {
+        'creditNote': credit.name if credit else None,
+        'creditOutstanding': credit.amount_residual if credit else None,
         'id': order.id, 'number': order.name, 'customer': order.partner_id.name,
         'date': str(order.date_order), 'fulfillment': fulfillment,
         'invoiceId': invoice.id, 'invoice': invoice.name,
@@ -216,6 +228,7 @@ class SaturdaySales(http.Controller):
         return json_response({
             'csrf': request.csrf_token(), 'scope': request_scope(), 'canEditPrice': env.user.has_group('sales_team.group_sale_manager'),
             'canCreateCustomer': env['res.partner'].has_access('create'),
+            'canCorrect': can_correct(env),
             'customers': [{'id': p.id, 'name': p.name} for p in partners[:50]],
             'moreCustomers': len(partners) > 50,
             'methods': [{'id': m.id, 'name': m.display_name} for m in methods()],
@@ -468,3 +481,111 @@ class SaturdaySales(http.Controller):
         if invoice.currency_id.compare_amounts(invoice.amount_residual, balance - amount) != 0:
             raise UserError('Payment did not reconcile. Check the configured outstanding account.')
         return summary(order)
+
+
+    @http.route('/sat/api/sales/correct', type='http', auth='user', methods=['POST'])
+    def correct(self, payload=None):
+        return mutation(self._correct, payload)
+
+    def _correct(self, data, key, fingerprint):
+        env = request.env
+        if not can_correct(env):
+            raise Forbidden('Sales, inventory and accounting manager permissions are required.')
+        order = order_for(data.get('orderId'))
+        lock(order)
+        invoice = invoice_for(order)
+        lock(invoice)
+        previous = env['sale.order'].search(company_domain() + [('sat_correction_key', '=', key)], limit=1)
+        if previous:
+            if previous != order or previous.sat_correction_hash != fingerprint:
+                raise Conflict('Request key already used with different data.')
+            return summary(previous)
+        if order.state != 'sale' or order.sat_correction_key or invoice.reversal_move_ids.filtered(lambda m: m.state != 'cancel'):
+            raise Conflict('Order already cancelled or corrected. Review its native documents.')
+        reason = label(data.get('reason'), maximum=120)
+        pickings = outgoing(order)
+        if not pickings or any(p.state not in ('done', 'assigned') for p in pickings):
+            raise Conflict('Only fully reserved or fully dispatched orders can be corrected here.')
+        for picking in pickings.sorted('id'):
+            lock(picking)
+        dispatched = all(p.state == 'done' for p in pickings)
+        if not dispatched and not fully_reserved(order):
+            raise Conflict('Order is not fully reserved. Review native transfers.')
+        if dispatched and data.get('goodsReturned') is not True:
+            raise BadRequest('Confirm all delivered goods have physically returned in saleable condition.')
+        if not dispatched and data.get('goodsReturned') is not False:
+            raise BadRequest('This order has not been dispatched.')
+        if dispatched:
+            self._return_all(order, pickings)
+        if order.locked:
+            order.action_unlock()
+        order.action_cancel()
+        if order.state != 'cancel' or any(p.state not in ('done', 'cancel') for p in pickings):
+            raise UserError('Order correction did not release reservations.')
+        day = fields.Date.context_today(invoice.with_context(tz='Asia/Colombo'))
+        credit = invoice._reverse_moves([{
+            'ref': 'Reversal of %s: %s' % (invoice.name, reason),
+            'date': day, 'invoice_date': day, 'invoice_date_due': day,
+        }], cancel=False)
+        credit.action_post()
+        if credit.state != 'posted' or credit.move_type != 'out_refund' or credit.reversed_entry_id != invoice:
+            raise UserError('Native credit note did not post.')
+        if invoice.currency_id.compare_amounts(credit.amount_total, invoice.amount_total) != 0:
+            raise UserError('Credit note does not match the original invoice total.')
+        # Reconcile the remaining receivable without undoing posted payments.
+        # Amounts already paid remain a customer credit, not an automatic refund.
+        lines = (invoice.line_ids | credit.line_ids).filtered(
+            lambda line: line.account_id.account_type == 'asset_receivable' and not line.reconciled)
+        if invoice.amount_residual:
+            for account in lines.account_id:
+                matching = lines.filtered(lambda line: line.account_id == account)
+                if len(matching) > 1:
+                    matching.reconcile()
+        if not invoice.currency_id.is_zero(invoice.amount_residual):
+            raise UserError('Credit note did not reconcile the outstanding invoice.')
+        order._sat_set_correction(key, fingerprint, credit, dispatched)
+        return summary(order)
+
+    def _return_all(self, order, pickings):
+        env = request.env
+        products = pickings.move_ids.product_id.sorted('id')
+        if products.try_lock_for_update() != products:
+            raise Conflict('Stock is being updated. Retry.')
+        for picking in pickings:
+            moves = picking.move_ids.filtered(lambda m: m.state != 'cancel')
+            if (not moves or any(m.state != 'done' or m.returned_move_ids.filtered(lambda ret: ret.state != 'cancel')
+                                 for m in moves)
+                    or any(line.package_id or line.result_package_id or line.owner_id for line in moves.move_line_ids)):
+                raise Conflict('Existing or specialized returns must be reconciled before full correction.')
+            wizard = env['stock.return.picking'].create({'picking_id': picking.id})
+            action = wizard.action_create_returns_all()
+            returned = env['stock.picking'].browse(action['res_id'])
+            if returned.return_id != picking or returned.location_dest_id != order.warehouse_id.lot_stock_id:
+                raise UserError('Configure a direct native return to the warehouse stock location.')
+            for move in returned.move_ids:
+                original = move.origin_returned_move_id
+                if original not in moves or move.product_id != original.product_id:
+                    raise UserError('Return move does not match the original delivery.')
+                if original.product_uom.compare(move.product_uom_qty, original.quantity) != 0:
+                    raise UserError('Return quantity does not match the original delivery.')
+                move.move_line_ids.unlink()
+                for line in original.move_line_ids:
+                    if line.quantity <= 0:
+                        continue
+                    if line.product_id.tracking == 'lot' and not line.lot_id:
+                        raise UserError('Original delivered lot is missing.')
+                    env['stock.move.line'].create({
+                        'move_id': move.id, 'picking_id': returned.id,
+                        'company_id': env.company.id, 'product_id': line.product_id.id,
+                        'product_uom_id': line.product_uom_id.id, 'quantity': line.quantity,
+                        'lot_id': line.lot_id.id, 'location_id': returned.location_id.id,
+                        'location_dest_id': returned.location_dest_id.id,
+                    })
+                if move.product_uom.compare(move.quantity, original.quantity) != 0:
+                    raise UserError('Return quantities did not reconcile.')
+                move.picked = True
+            if returned.move_ids.origin_returned_move_id != moves:
+                raise UserError('Return did not cover the original delivery.')
+            returned.button_validate()
+            if returned.state != 'done':
+                raise UserError('Native stock return did not complete.')

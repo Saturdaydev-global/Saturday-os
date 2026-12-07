@@ -37,3 +37,7 @@ PR #21 head 528a51537a5dd5f8e3e5536157554d9c9b33a0e6 verified Linux/Windows run 
 ### December 7 final follow-up — sales reporting
 
 Added role/company-scoped native linked payment history and date-filtered sales history (Asia/Colombo order date; current invoice balances, not historical snapshots). Payment values are full payment values, not allocations. Native regression covers duplicate payment, date filtering, pagination and unauthorized access. Paid/dispatched returns and comprehensive operator browser journeys remain engineering work; do not close #10 on this change alone.
+
+### December 7 follow-up — full order correction
+
+Manager-only full corrections use native return picking wizard (actual original delivery quantities/lots, direct warehouse return, no prior return/package/owner) and native posted reversal credit note. Remaining receivable reconciled without undoing existing payments; previously paid amounts remain customer credit, not automatic cash refund. Native order cancellation releases any undelivered reservations. Durable scoped existing sales intent and protected correction metadata on native order, with replay and native regression. Partial/damaged returns, refunds and complete device acceptance are not claimed. New native order fields require backup and disposable addon upgrade rehearsal before release.
