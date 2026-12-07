@@ -50,6 +50,7 @@ jobs:
           docker build --build-arg RELEASE_VERSION="$version" --build-arg VCS_REF="$GITHUB_SHA" -t saturday-operations:local .
           docker image inspect saturday-operations:local --format '{{.Id}} {{.Size}}'
       - name: Run native Odoo API integration tests
+        id: native
         run: |
           set -o pipefail
           docker compose up -d --wait db
@@ -63,16 +64,19 @@ jobs:
           timeout --kill-after=15s 180s docker compose run --rm -T -e SAT_QA_DISPOSABLE odoo odoo shell -d saturday --no-http < tests/qa/employee_allocations.py 2>&1 | tee employee-allocations.log
           grep -q 'Independent committed employee allocations passed' employee-allocations.log
       - name: Seed disposable browser database
+        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
         id: seed
         run: |
           docker compose run --rm -T odoo odoo shell -d saturday --no-http < deployment/smoke_seed.py
           docker compose up -d --no-build odoo
       - name: Install browser test runner
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
         id: browser_install
         run: |
           python -m pip install playwright==1.56.0
           python -m playwright install --with-deps chromium
       - name: Browser smoke test
+        if: ${{ !cancelled() && steps.browser_install.outcome == 'success' }}
         run: python deployment/browser_smoke.py
       - name: Obtain independent QA suite if not yet merged
         if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.browser_install.outcome == 'success' && hashFiles('tests/e2e/test_stock.py') == '' }}

@@ -116,7 +116,7 @@ class TestEmployeeAllocations(unittest.TestCase):
             env = environment(cr)
             records = env['sat.employee.settlement'].search([('employee_id', '=', employee_id)])
             self.assertEqual(len(records), 3)
-            self.assertEqual(len(records.filtered(lambda record: record.reference == duplicate['reference'])), 1)
+            self.assertEqual(len(records.filtered(lambda record: record.reference == duplicate['reference'].upper())), 1)
             self.assertEqual(sum(records.mapped('paid_cents')), 8000)
             self.assertEqual(sum(records.mapped('deduction_cents')), 7000)
             self.assertEqual(sum(env['sat.employee.wage'].browse(wage_ids).mapped('outstanding_cents')), 35000)
