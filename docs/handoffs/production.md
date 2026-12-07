@@ -33,3 +33,7 @@ PR #21 head 528a51537a5dd5f8e3e5536157554d9c9b33a0e6 verified Linux/Windows run 
 ## Dec 7 production recovery follow-up
 
 Branch `work/dec7-production-recovery` from main `f454459`. Replaces tab-only pending production entry with scoped localStorage and Web Locks, preserves exact payload on ambiguous responses, binds successful and definite initial rollback receipts to request key and authenticated scope, and migrates legacy tab entries conservatively. Added unit, native HTTP and browser close/reopen retry checks. Exact CI pending; no claim of verification yet. Storage remains browser-profile local and is not an offline queue. Post-release damage, material issue/return and complete daily production reporting remain outstanding.
+
+### December 7 follow-up — released batch damage and daily production history
+
+Manager-only native stock scrap of unreserved, unpackaged, unowned pieces in the original batch lot at the warehouse stock root. Native scrap has protected request metadata and unique key, same-transaction MO damage total, product/quant locks, rollback and replay. The shared scoped production intent supports damage requests. Date-filtered batch history shows net good pieces (not current availability). Native regression checks lot, replay, role, quantity and daily filter. This deliberately does not claim child-location/package workflows or material issue/return; full browser/operator verification remains. Addon upgrade is required for new scrap metadata; back up/restore and verify upgrade on a disposable database before release.
