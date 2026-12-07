@@ -63,7 +63,7 @@ function MaterialReport({warehouseId, refresh}: {warehouseId: number; refresh: n
     {error && <p role="alert" className="error">{error}</p>}
     {!report && !error && <p role="status">Loading movements…</p>}
     {report && <>
-      <div className="table-wrap"><table>
+      <div className="table-wrap"><table aria-label="Daily material movements">
         <thead><tr><th>Material</th><th>Reference</th><th>From</th><th>To</th><th>Lot</th><th className="number">Quantity</th></tr></thead>
         <tbody>{report.rows.map(row => <tr key={row.id}>
           <td>{row.name}</td><td>{row.reference}</td><td>{row.source}</td><td>{row.destination}</td>
@@ -164,8 +164,8 @@ export function Purchasing() {
           <span>Page {page}</span>
           <button className="secondary" disabled={page * data.pageSize >= data.count} onClick={() => {setData(undefined); setPage(p => p + 1)}}>Next</button>
         </div>
-        {!!data.warehouseId && data.canPurchase && <Receiving key={data.warehouseId} warehouseId={data.warehouseId} onReceived={()=>{setReportRefresh(n=>n+1);const params=new URLSearchParams({warehouse_id:String(data.warehouseId),page:String(page)});get<PurchasingResult>(`/sat/api/purchasing?${params}`).then(result=>{if(result.warehouseId===data.warehouseId){setData(current=>current?.warehouseId===result.warehouseId&&current.page===result.page?result:current);setCheckedAt(new Date().toLocaleTimeString('en-LK',{hour:'2-digit',minute:'2-digit'}));}}).catch(()=>{setData(undefined);setRefresh(n=>n+1);});}}/>}
-        {!!data.warehouseId && <MaterialReport key={data.warehouseId} warehouseId={data.warehouseId} refresh={refresh + reportRefresh}/>}
+        {!!data.warehouseId && data.canPurchase && <Receiving key={`receipt-${data.warehouseId}`} warehouseId={data.warehouseId} onReceived={()=>{setReportRefresh(n=>n+1);const params=new URLSearchParams({warehouse_id:String(data.warehouseId),page:String(page)});get<PurchasingResult>(`/sat/api/purchasing?${params}`).then(result=>{if(result.warehouseId===data.warehouseId){setData(current=>current?.warehouseId===result.warehouseId&&current.page===result.page?result:current);setCheckedAt(new Date().toLocaleTimeString('en-LK',{hour:'2-digit',minute:'2-digit'}));}}).catch(()=>{setData(undefined);setRefresh(n=>n+1);});}}/>}
+        {!!data.warehouseId && <MaterialReport key={`report-${data.warehouseId}`} warehouseId={data.warehouseId} refresh={refresh + reportRefresh}/>}
         {data.canPay && <Expenses canPurchase={data.canPurchase}/>}
         <section style={{display: 'flex', flexWrap: 'wrap', gap: 12, margin: '24px 0'}}>
           <ActionLink label="Manage materials" action="saturday_ops.action_raw_materials"/>

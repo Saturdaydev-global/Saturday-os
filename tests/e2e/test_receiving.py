@@ -39,7 +39,12 @@ class ReceivingAcceptance(unittest.TestCase):
                 page.get_by_label("Received quantity for QA Receiving Dolomite").fill("4")
                 page.get_by_role("button", name="Confirm receipt").click()
                 expect(page.get_by_role("status").filter(has_text="recorded.")).to_be_visible()
-                report = page.get_by_role("table").filter(has=page.get_by_role("columnheader", name="Reference"))
+                report = page.get_by_role("table", name="Daily material movements")
+                history = context.request.get("/sat/api/purchasing/material-history", params={"warehouse_id": self.fixture["warehouse"]})
+                self.assertEqual(history.status, 200, history.text())
+                matching = [row for row in history.json()["rows"] if row["name"] == "QA Receiving Dolomite"]
+                self.assertEqual(len(matching), (index+1)*2, history.json())
+                self.assertEqual(sum(row["quantity"] for row in matching), (index+1)*10)
                 expect(report.get_by_text("QA Receiving Dolomite", exact=True)).to_have_count((index+1)*2)
                 page.reload()
                 expect(page.get_by_role("heading", name="Daily material movements")).to_be_visible()
