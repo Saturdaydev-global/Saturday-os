@@ -1,5 +1,10 @@
 # Production — 2026-12-06
 
+## Latest lead checkpoint — Dec 7
+
+#25 and #28 merged (CI 47868062573 and 47870070516). Durable exact payload and tab-close replay, native manager lot-specific post-release scrap and date history verified. #31 current head fba79ff508cd42454e40dc5d821a12ab71de4668 CI 47876059866 pending after TypeScript fix; #33 browser process restart and desktop/mobile journey CI 47875404327 pending. Native material issue/return integration, exact combined CI, wider applicable location/tracking cases and addon upgrade rehearsal still engineering work. MFG-01 not closed. See [lead handoff](../HANDOFF.md). No deployment.
+
+
 Branch: work/production; initial base 215b75ee. PR #2: https://github.com/Saturdaydev-global/Saturday-os/pull/2. Implementation commit a86c1686cb31594dac902672d5adb52505e80a66. Subsequent test/handoff commit adds coverage; inspect current PR head.
 
 Native manufacturing orders carry production date, responsible employee, request key/hash and loss/release metadata. Actual net consumption is reserved and posted through native BOM moves, rejected and damaged pieces use native scrap, and good pieces remain in an internal holding location until a manufacturing manager releases them using a native stock move. No separate inventory ledger. The API uses native session CSRF, current company, MRP groups, one transaction, unique company/request key and a same-MO write for release serialization. Production metadata is not directly editable through public ORM methods.

@@ -1,5 +1,10 @@
 # Sales and billing handoff — 2026-12-06
 
+## Latest lead checkpoint — Dec 7
+
+#27 and #29 merged (CI 47869520815 and 47870629631). Native payment history, order-date reporting and manager-only full saleable return/credit note passed. Already paid funds remain credit; no automatic refund. Partial/damaged returns, refund/correction workflow, complete real desktop/mobile acceptance (#33 pending CI 47875404327) and addon upgrade rehearsal remain engineering work. ST-03 and SALE-01/02 composite acceptance not closed. See [lead handoff](../HANDOFF.md). No deployment.
+
+
 Branch: work/sales-billing. Base: 215b75ee4ee8be1bbd4b9a2b4342336c94a37a0a. Current PR head is the implementation reference. Target: ST-03, SALE-01/02.
 
 - Native sales order + full stock reservation + posted invoice in one transaction. Customer creation is part of that transaction. Partial reservations roll back; no backorder billing or dispatch on payment. One-step warehouses, untracked storable variants, ordered-quantity invoice policy, LKR company/pricelist only. Use Management for advanced routes, tracked goods, paid/dispatched returns.
