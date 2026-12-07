@@ -174,3 +174,7 @@ Fixed supplier-stack documentation conflict and missing synthetic buying-company
 
 - #37 passed Linux and Windows on exact head `5e986044854f5b014993caaa5373a84232fb7b49` in [47898617272](https://github.com/Saturdaydev-global/Saturday-os/actions/runs/47898617272) (27/47/11); merged `5f8e344ee8fe556d67929080978b9451de0308f2`.
 - #38 Linux job 146909915080 in [47899216112](https://github.com/Saturdaydev-global/Saturday-os/actions/runs/47899216112) completed successfully (27 frontend, 48 native, 12 browser/API). Native nine-account/finance-only permissions regression and full desktop/mobile buying/utility journey executed and passed. Windows job 146909914570 remains running at checkpoint. Merge exact head only after success, then verify combined main, including mandatory upgrade step. No outstanding known failing test at this checkpoint; no claim of final combined acceptance. Main before this documentation update: `5f8e344ee8fe556d67929080978b9451de0308f2`. Issue evidence updated.
+
+### Final feature integration
+
+#38 passed both Linux and Windows on exact head `add07c84fddf0004c61ecc09541c7e998fafe62a` in [47899216112](https://github.com/Saturdaydev-global/Saturday-os/actions/runs/47899216112), 27 frontend / 48 native / 12 browser/API. Merged at `3fc38d285b3454898ace36495cd1e817f3381fca`. All feature PRs #24–38 are merged. Development implementation complete for Dec 7 agreed scope; formal gate remains open until final combined main CI passes, and private client acceptance/configuration remains outstanding. No deployment or release publication.
