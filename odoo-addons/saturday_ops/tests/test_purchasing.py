@@ -1,3 +1,6 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from psycopg2 import IntegrityError
 
 from odoo import Command, fields
@@ -58,6 +61,49 @@ class TestPurchasing(TransactionCase):
         with self.assertRaises(IntegrityError), self.env.cr.savepoint():
             picking.copy({'sat_delivery_note': 'SYNTH-DELIVERY-1'})
             self.env.flush_all()
+
+    def test_partial_receipt_backorder_and_evidence(self):
+        self.warehouse.in_type_id.create_backorder = 'always'
+        order = self.env['purchase.order'].create({
+            'partner_id': self.supplier.id, 'currency_id': self.lkr.id,
+            'picking_type_id': self.warehouse.in_type_id.id,
+            'order_line': [Command.create({
+                'product_id': self.material.id, 'product_qty': 100,
+                'product_uom_id': self.material.uom_id.id, 'price_unit': 200,
+                'date_planned': fields.Datetime.now(),
+            })],
+        })
+        order.button_confirm()
+        first = order.picking_ids
+        first.move_ids.quantity = 60
+        first.move_ids.picked = True
+        evidence = {
+            'sat_supplier_representative': 'Synthetic representative',
+            'sat_receiving_employee_id': self.employee.id,
+        }
+        first.write(dict(evidence, sat_delivery_note='SYNTH-PARTIAL-1'))
+        first.button_validate()
+        self.assertEqual(first.state, 'done')
+        self.assertEqual(order.order_line.qty_received, 60)
+        backorder = order.picking_ids - first
+        self.assertEqual(len(backorder), 1)
+        self.assertEqual(backorder.backorder_id, first)
+        self.assertEqual(backorder.move_ids.product_uom_qty, 40)
+        self.assertFalse(backorder.sat_delivery_note)
+        self.assertFalse(backorder.sat_receiving_employee_id)
+        first.button_validate()
+        self.assertEqual(order.order_line.qty_received, 60)
+        backorder.move_ids.quantity = 40
+        backorder.move_ids.picked = True
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            backorder.button_validate()
+        backorder.write(dict(evidence, sat_delivery_note='SYNTH-PARTIAL-2'))
+        backorder.button_validate()
+        self.assertEqual(backorder.state, 'done')
+        self.assertEqual(order.order_line.qty_received, 100)
+        material = self.material.with_context(location=self.warehouse.lot_stock_id.id)
+        self.assertEqual(material.qty_available, 100)
+        self.assertEqual(len(order.picking_ids), 2)
 
     def test_utility_configuration_permissions(self):
         accounts = self.env['saturday.utility.account'].create([
@@ -361,3 +407,47 @@ class TestPurchasingApi(HttpCase):
     def test_material_access_denied(self):
         self.authenticate(self.other.login, self.other.login)
         self.assertEqual(self.url_open('/sat/api/purchasing').status_code, 403)
+
+
+    def test_daily_material_history(self):
+        supplier = self.env['res.partner'].create({'name': 'Synthetic report supplier'})
+        employee = self.env['hr.employee'].create({
+            'name': 'Synthetic report receiver', 'company_id': self.env.company.id,
+        })
+        order = self.env['purchase.order'].create({
+            'partner_id': supplier.id, 'currency_id': self.env.ref('base.LKR').id,
+            'picking_type_id': self.warehouse.in_type_id.id,
+            'order_line': [Command.create({
+                'product_id': self.material.id, 'product_qty': 12,
+                'product_uom_id': self.material.uom_id.id, 'price_unit': 10,
+                'date_planned': fields.Datetime.now(),
+            })],
+        })
+        order.button_confirm()
+        picking = order.picking_ids
+        picking.move_ids.quantity = 12
+        picking.move_ids.picked = True
+        picking.write({
+            'sat_delivery_note': 'SYNTH-REPORT-RECEIPT',
+            'sat_supplier_representative': 'Synthetic representative',
+            'sat_receiving_employee_id': employee.id,
+        })
+        picking.button_validate()
+        self.assertEqual(picking.state, 'done')
+        self.authenticate(self.worker.login, self.worker.login)
+        url = '/sat/api/purchasing/material-history'
+        params = {'warehouse_id': self.warehouse.id}
+        response = self.url_open(url, params=params)
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()
+        self.assertEqual(report['day'], datetime.now(ZoneInfo('Asia/Colombo')).date().isoformat())
+        rows = [row for row in report['rows'] if row['reference'] == picking.name]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['quantity'], 12)
+        self.assertEqual(rows[0]['unit'], self.material.uom_id.name)
+        self.assertEqual(rows[0]['destination'], self.warehouse.lot_stock_id.complete_name)
+        self.assertEqual(self.url_open(url, params=dict(params, day='2000-01-01')).json()['count'], 0)
+        self.assertEqual(self.url_open(url, params=dict(params, day='invalid')).status_code, 400)
+        self.assertEqual(self.url_open(url, params={'warehouse_id': 2147483647}).status_code, 404)
+        self.authenticate(self.other.login, self.other.login)
+        self.assertEqual(self.url_open(url, params=params).status_code, 403)
