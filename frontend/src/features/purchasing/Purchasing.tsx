@@ -17,6 +17,7 @@ interface PurchasingResult {
   count: number;
   page: number;
   pageSize: number;
+  canStock: boolean;
   canPurchase: boolean;
   canPay: boolean;
 }
@@ -123,7 +124,7 @@ export function Purchasing() {
   return <div className="shell">
     <aside>
       <div className="nav-title">Operations</div>
-      <a className="nav" href="/sat/">Stock finder</a>
+      {data?.canStock && <a className="nav" href="/sat/">Stock finder</a>}
       <a className="nav active" href="/sat/?area=purchasing" aria-current="page">Purchasing and expenses</a>
       <a className="nav" href="/odoo">Management ↗</a>
       <div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div>
@@ -134,8 +135,9 @@ export function Purchasing() {
         <button className="secondary" onClick={() => {setData(undefined); setRefresh(n => n + 1)}}>Refresh</button>
       </header>
       {error && <p role="alert" className="error">{error}</p>}
-      {!data && !error && <p role="status">Checking material stock…</p>}
+      {!data && !error && <p role="status">Loading purchasing and expenses…</p>}
       {data && <>
+        {data.canStock && <>
         <section className="filters">
           <label>Warehouse
             <select value={data.warehouseId} onChange={e => changeWarehouse(Number(e.target.value))} disabled={!data.warehouses.length}>
@@ -169,8 +171,10 @@ export function Purchasing() {
         {!!data.warehouseId && data.canPurchase && <Suppliers key={`supplier-${data.warehouseId}`} warehouseId={data.warehouseId} onPurchase={()=>setPurchaseRefresh(n=>n+1)}/>}
         {!!data.warehouseId && data.canPurchase && <Receiving key={`receipt-${data.warehouseId}`} warehouseId={data.warehouseId} purchaseRefresh={purchaseRefresh} onReceived={()=>{setReportRefresh(n=>n+1);const params=new URLSearchParams({warehouse_id:String(data.warehouseId),page:String(page)});get<PurchasingResult>(`/sat/api/purchasing?${params}`).then(result=>{if(result.warehouseId===data.warehouseId){setData(current=>current?.warehouseId===result.warehouseId&&current.page===result.page?result:current);setCheckedAt(new Date().toLocaleTimeString('en-LK',{hour:'2-digit',minute:'2-digit'}));}}).catch(()=>{setData(undefined);setRefresh(n=>n+1);});}}/>}
         {!!data.warehouseId && <MaterialReport key={`report-${data.warehouseId}`} warehouseId={data.warehouseId} refresh={refresh + reportRefresh}/>}
+        </>}
         {data.canPay && <Expenses canPurchase={data.canPurchase} purchasingRevision={purchaseRefresh+reportRefresh}/>}
         <section style={{display: 'flex', flexWrap: 'wrap', gap: 12, margin: '24px 0'}}>
+          {data.canStock && <>
           <ActionLink label="Manage materials" action="saturday_ops.action_raw_materials"/>
           <ActionLink label="Stock movements" action="saturday_ops.action_material_history"/>
           <ActionLink label="Specialized receipts" action="stock.action_picking_tree_incoming"/>
@@ -178,13 +182,14 @@ export function Purchasing() {
             <ActionLink label="Suppliers" action="saturday_ops.action_supplier_profiles"/>
             <ActionLink label="Purchase orders" action="purchase.purchase_form_action"/>
           </>}
+          </>}
           {data.canPay && <>
             <ActionLink label="Supplier bills and payments" action="account.action_move_in_invoice_type"/>
             <ActionLink label="Utility accounts" action="saturday_ops.action_utility_accounts"/>
             <ActionLink label="Utility bills and payments" action="saturday_ops.action_utility_bills"/>
           </>}
         </section>
-        <p className="small">Stock quantities are checked for the selected warehouse. Advanced configuration remains in Management.</p>
+        <p className="small">Advanced configuration remains in Management.</p>
       </>}
     </main>
   </div>;
