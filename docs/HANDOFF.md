@@ -178,3 +178,7 @@ Fixed supplier-stack documentation conflict and missing synthetic buying-company
 ### Final feature integration
 
 #38 passed both Linux and Windows on exact head `add07c84fddf0004c61ecc09541c7e998fafe62a` in [47899216112](https://github.com/Saturdaydev-global/Saturday-os/actions/runs/47899216112), 27 frontend / 48 native / 12 browser/API. Merged at `3fc38d285b3454898ace36495cd1e817f3381fca`. All feature PRs #24–38 are merged. Development implementation complete for Dec 7 agreed scope; formal gate remains open until final combined main CI passes, and private client acceptance/configuration remains outstanding. No deployment or release publication.
+
+## CI cancellation fix — Dec 8
+
+Observed Verify #114 (47899965288) startup_failure with zero jobs; exact cause unavailable. Manual run 47903513453 and latest main push 47904020914 were cancelled, while delayed older merge push 47904125757 started. Existing shared main concurrency group permits this. Change Verify to per-run unique groups for push/manual events, PR-ref groups for obsolete PR cancellation only. Preserve all tests and release approval; before publishing a draft require live main SHA to equal the verified SHA. Local policy scenario check (five cases) passed; exact GitHub CI and merge still required. No deployment. Startup failure is a separate unresolved platform issue.
