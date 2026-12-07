@@ -243,6 +243,53 @@ class TestProductionApi(HttpCase):
         with self.assertRaises(AccessError):
             scrap.write({'sat_damage_key': 'forged'})
 
+    def test_damage_in_child_location_and_package(self):
+        csrf = self.login(self.worker)
+        batch = self.record(csrf, self.entry(produced=100, rejected=0, damaged=0,
+                           materials={str(self.bom.bom_line_ids.id): 100})).json()
+        csrf = self.login(self.manager)
+        self.assertEqual(self.release(csrf, batch['id']).status_code, 200)
+        self.env.invalidate_all()
+        mo = self.env['mrp.production'].browse(batch['id'])
+        product, lot = mo.product_id, mo.sat_batch_lot_id
+        root = self.warehouse.lot_stock_id
+        child = self.env['stock.location'].create({'name': 'Synthetic stock bin', 'usage': 'internal',
+                                                  'location_id': root.id, 'company_id': self.company.id})
+        package = self.env['stock.package'].create({'name': 'Synthetic pack'})
+        move = self.env['stock.move'].create({'company_id': self.company.id, 'product_id': product.id,
+            'product_uom': product.uom_id.id, 'product_uom_qty': 20, 'location_id': root.id,
+            'location_dest_id': child.id})
+        move._action_confirm(merge=False)
+        move._action_assign()
+        self.assertEqual(move.quantity, 20)
+        self.assertEqual(move.move_line_ids.lot_id, lot)
+        move.move_line_ids.result_package_id = package
+        move.picked = True
+        move._action_done(cancel_backorder=True)
+        path = '/sat/api/production/damage-locations/' + str(mo.id)
+        options = self.url_open(path).json()['rows']
+        self.assertTrue(any(r['locationId'] == child.id and r['packageId'] == package.id and r['available'] == 20 for r in options))
+        data = {'kind': 'damage', 'requestKey': str(uuid4()), 'companyId': self.company.id,
+                'userId': self.manager.id, 'batchId': mo.id, 'quantity': 5,
+                'locationId': child.id, 'packageId': package.id}
+        def damage(values):
+            return self.url_open('/sat/api/production/damage', data={
+                'csrf_token': csrf, 'scope': self.scope, 'payload': json.dumps(values)})
+        self.assertEqual(damage(dict(data, packageId=0)).status_code, 400)
+        self.assertEqual(damage(dict(data, locationId=mo.location_dest_id.id)).status_code, 400)
+        result = damage(data)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(damage(data).json()['damaged'], 5)
+        self.env.invalidate_all()
+        q = self.env['stock.quant']
+        self.assertEqual(q._get_available_quantity(product, child, lot_id=lot, package_id=package, strict=True), 15)
+        self.assertEqual(q._get_available_quantity(product, root, lot_id=lot, strict=True), 80)
+        scrap = self.env['stock.scrap'].search([('sat_damage_key', '=', data['requestKey'])])
+        self.assertEqual(len(scrap), 1)
+        self.assertEqual(scrap.lot_id, lot)
+        self.assertEqual(scrap.package_id, package)
+        self.assertEqual(scrap.location_id, child)
+
     def test_concurrent_http_replays(self):
         csrf = self.login(self.worker)
         data = self.entry()

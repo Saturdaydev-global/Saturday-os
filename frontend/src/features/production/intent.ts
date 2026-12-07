@@ -6,7 +6,7 @@ export interface ProductionEntry {
 }
 
 export interface DamageEntry {
-  kind:'damage'; requestKey:string; companyId:number; userId:number; batchId:number; quantity:number;
+  kind:'damage'; requestKey:string; companyId:number; userId:number; batchId:number; quantity:number; locationId?:number; packageId?:number;
 }
 export interface MaterialTransferEntry {
   kind:'material-transfer'; requestKey:string; companyId:number; userId:number;
@@ -41,7 +41,9 @@ export function parseEntry(raw: string): Entry {
   }
   if(entry.kind==='damage'){
     if(typeof entry.requestKey!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(entry.requestKey)
-       || !['companyId','userId','batchId','quantity'].every(key=>positive(entry[key])))throw new Error('Invalid pending damage entry.');
+       || !['companyId','userId','batchId','quantity'].every(key=>positive(entry[key]))
+       || (entry.locationId!==undefined&&!positive(entry.locationId))
+       || (entry.packageId!==undefined&&!nonnegative(entry.packageId)))throw new Error('Invalid pending damage entry.');
     return value as DamageEntry;
   }
   if (entry.kind!==undefined || typeof entry.requestKey !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(entry.requestKey)

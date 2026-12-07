@@ -51,6 +51,14 @@ export function Production(){
  const [page,setPage]=useState(1);
  const [reportDay,setReportDay]=useState('');
  const [damageQty,setDamageQty]=useState<Record<number,string>>({});
+ const [damageSources,setDamageSources]=useState<Record<number,{locationId:number;packageId:number;name:string;available:number}[]>>({});
+ const [damageSource,setDamageSource]=useState<Record<number,string>>({});
+ async function loadDamageSources(batchId:number){
+  try{
+   const result=await get<{rows:{locationId:number;packageId:number;name:string;available:number}[]}>(`/sat/api/production/damage-locations/${batchId}`);
+   setDamageSources(old=>({...old,[batchId]:result.rows}));
+  }catch(e){setError(e instanceof Error?e.message:'Could not load batch locations.')}
+ }
  const [variantPage,setVariantPage]=useState(1);
  const [history,setHistory]=useState<{rows:Batch[];count:number}>();
  const [refresh,setRefresh]=useState(0);
@@ -191,7 +199,8 @@ export function Production(){
   const quantity=Number(damageQty[batchId]);
   if(!Number.isSafeInteger(quantity)||quantity<=0){setError('Enter positive whole damaged pieces.');return}
   if(!confirm('Record this damage against the released batch lot?'))return;
-  void submit({kind:'damage',requestKey:crypto.randomUUID(),companyId:options.companyId,userId:options.userId,batchId,quantity});
+  const source=damageSource[batchId]?.split(':').map(Number);
+  void submit({kind:'damage',requestKey:crypto.randomUUID(),companyId:options.companyId,userId:options.userId,batchId,quantity,...(source?{locationId:source[0],packageId:source[1]}:{})});
  }
  function record(e:FormEvent){
   e.preventDefault();
@@ -257,7 +266,7 @@ export function Production(){
  <section style={{marginTop:32}}><h2>Production history / daily report</h2>
  <label>Production report date<input type="date" value={reportDay} onChange={e=>{setHistory(undefined);setReportDay(e.target.value);setPage(1)}}/></label>
  {!history?<p role="status">Loading history…</p>:<><div className="table-wrap"><table><thead><tr><th>Batch / date</th><th>Product / warehouse</th><th>Employee</th><th>Produced</th><th>Rejected</th><th>Damaged</th><th>Net good pieces</th><th>Materials</th><th>Quality</th></tr></thead><tbody>
- {history.rows.map(r=><tr key={r.id}><td>{r.name}<br/>{r.date}{r.lot&&<div className="small" style={{whiteSpace:'normal',overflowWrap:'anywhere',maxWidth:200}}>Lot: {r.lot}</div>}</td><td>{r.product}<br/>{r.warehouse}</td><td>{r.employee}</td><td>{r.produced}</td><td>{r.rejected}</td><td>{r.damaged}</td><td>{r.saleable}</td><td>{r.materials.map((m,i)=><div key={i}>{m.name}: {m.quantity} {m.unit}</div>)}</td><td>{r.released?<><span>Released</span>{options?.canRelease&&<form onSubmit={e=>{e.preventDefault();recordDamage(r.id)}} style={{display:'grid',gap:6}}><label className="small">Post-release damage<input aria-label={`Post-release damage for ${r.name}`} type="number" min="1" step="1" required value={damageQty[r.id]??''} onChange={e=>setDamageQty(old=>({...old,[r.id]:e.target.value}))}/></label><button type="submit" className="secondary" disabled={busy||!!pending||!intentReady}>Record damage</button></form>}</>:options?.canRelease?<form onSubmit={e=>{e.preventDefault();void release(r.id)}} style={{display:'grid',gap:6}}>
+ {history.rows.map(r=><tr key={r.id}><td>{r.name}<br/>{r.date}{r.lot&&<div className="small" style={{whiteSpace:'normal',overflowWrap:'anywhere',maxWidth:200}}>Lot: {r.lot}</div>}</td><td>{r.product}<br/>{r.warehouse}</td><td>{r.employee}</td><td>{r.produced}</td><td>{r.rejected}</td><td>{r.damaged}</td><td>{r.saleable}</td><td>{r.materials.map((m,i)=><div key={i}>{m.name}: {m.quantity} {m.unit}</div>)}</td><td>{r.released?<><span>Released</span>{options?.canRelease&&<form onSubmit={e=>{e.preventDefault();recordDamage(r.id)}} style={{display:'grid',gap:6}}><button type="button" className="secondary" disabled={busy} onClick={()=>void loadDamageSources(r.id)}>Choose stock location</button>{damageSources[r.id]&&<label className="small">Damage location<select value={damageSource[r.id]||''} onChange={e=>setDamageSource(old=>({...old,[r.id]:e.target.value}))}><option value="">Warehouse stock (unpackaged)</option>{damageSources[r.id].map(s=><option key={s.locationId+':'+s.packageId} value={s.locationId+':'+s.packageId}>{s.name} · {s.available} available</option>)}</select></label>}<label className="small">Post-release damage<input aria-label={`Post-release damage for ${r.name}`} type="number" min="1" step="1" required value={damageQty[r.id]??''} onChange={e=>setDamageQty(old=>({...old,[r.id]:e.target.value}))}/></label><button type="submit" className="secondary" disabled={busy||!!pending||!intentReady}>Record damage</button></form>}</>:options?.canRelease?<form onSubmit={e=>{e.preventDefault();void release(r.id)}} style={{display:'grid',gap:6}}>
  <label className="small">Extra rejected<input aria-label={`Extra rejected for ${r.name}`} type="number" min="0" step="1" required disabled={busy} value={quality[r.id]?.rejected??'0'} onChange={e=>setQuality(old=>({...old,[r.id]:{rejected:e.target.value,damaged:old[r.id]?.damaged??'0'}}))}/></label>
  <label className="small">Extra damaged<input aria-label={`Extra damaged for ${r.name}`} type="number" min="0" step="1" required disabled={busy} value={quality[r.id]?.damaged??'0'} onChange={e=>setQuality(old=>({...old,[r.id]:{damaged:e.target.value,rejected:old[r.id]?.rejected??'0'}}))}/></label>
  <button className="secondary" disabled={busy} type="submit">Release quality</button></form>:'On hold'}</td></tr>)}
