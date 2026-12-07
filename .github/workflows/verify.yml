@@ -173,6 +173,15 @@ jobs:
           trap 'docker compose down -v' EXIT
           bash deployment/restore.sh "$RUNNER_TEMP/sat-backup" --new-instance
           docker compose run --rm -T odoo odoo shell -d saturday --no-http < deployment/restore_check.py
+      - name: Rehearse addon upgrade from previously verified main
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.browser_install.outcome == 'success' }}
+        env:
+          SAT_QA_DISPOSABLE: '1'
+          SAT_QA_PASSWORD: ci-only-independent-qa-password
+        run: |
+          set -euo pipefail
+          bash deployment/upgrade_rehearsal.sh 2>&1 | tee upgrade-rehearsal.log
+          grep -q 'Existing addon upgrade, native records, filestore and old request replay passed' upgrade-rehearsal.log
       - name: Sample running container resource use
         run: docker stats --no-stream
       - name: Save verification evidence
@@ -192,6 +201,7 @@ jobs:
             operator-journeys.log
             sales-audit.log
             purchasing-concurrency.log
+            upgrade-rehearsal.log
             browser-evidence/
           if-no-files-found: error
           retention-days: 7
