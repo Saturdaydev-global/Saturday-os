@@ -196,6 +196,8 @@ class FactoryJourney(unittest.TestCase):
         for status, result in results:
             if status == 200:
                 self.assertEqual(result["id"], batch["id"])
+            else:
+                self.assertIsNot(result.get("recorded"), False)
         self.assertEqual(record(retry, dict(entry, rejected=26))[0], 409)
 
         a, b = sales("a"), sales("b")

@@ -156,7 +156,10 @@ class SaturdayProduction(http.Controller):
             return json_response(result)
         except AccessError:
             return failure('Manufacturing permission is required.', 403)
-        except (BadRequest, Conflict, NotFound) as exc:
+        except Conflict as exc:
+            # Another session may have committed the same key. Preserve it for replay.
+            return failure(exc.description, exc.code)
+        except (BadRequest, NotFound) as exc:
             return failure(exc.description, exc.code, recorded=False)
         except (UserError, ValidationError) as exc:
             return failure(str(exc), 400, recorded=False)
