@@ -1,6 +1,8 @@
 import hashlib
 import json
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
 from uuid import UUID
 
 from odoo import Command, http
@@ -242,20 +244,48 @@ class SaturdaySales(http.Controller):
              'price': p.lst_price} for p in products[:50]], 'more': len(products) > 50})
 
     @http.route('/sat/api/sales/history', type='http', auth='user', methods=['GET'])
-    def history(self, page='1'):
+    def history(self, page='1', day=''):
         env = require_sales()
         try:
             offset = (positive(int(page)) - 1) * 25
         except (ValueError, TypeError):
             raise BadRequest('Invalid page.')
-        orders = env['sale.order'].search(company_domain() + [('sat_sale_key', '!=', False)],
-                                          order='id desc', offset=offset, limit=26)
+        domain = company_domain() + [('sat_sale_key', '!=', False)]
+        if day:
+            try:
+                local_day = date.fromisoformat(day)
+                zone = ZoneInfo('Asia/Colombo')
+                utc = ZoneInfo('UTC')
+                start = datetime.combine(local_day, time.min, zone).astimezone(utc).replace(tzinfo=None)
+                end = datetime.combine(local_day + timedelta(days=1), time.min, zone).astimezone(utc).replace(tzinfo=None)
+            except (ValueError, OverflowError):
+                raise BadRequest('Invalid report date.')
+            domain += [('date_order', '>=', start), ('date_order', '<', end)]
+        orders = env['sale.order'].search(domain, order='id desc', offset=offset, limit=26)
         return json_response({'rows': [summary(o) for o in orders[:25]], 'more': len(orders) > 25})
 
     @http.route('/sat/api/sales/order/<int:order_id>', type='http', auth='user', methods=['GET'])
     def order(self, order_id):
         require_sales()
         return json_response(summary(order_for(order_id)))
+
+    @http.route('/sat/api/sales/payments/<int:order_id>', type='http', auth='user', methods=['GET'])
+    def payments(self, order_id, page='1'):
+        env = require_sales()
+        invoice = invoice_for(order_for(order_id))
+        try:
+            offset = (positive(int(page)) - 1) * 25
+        except (ValueError, TypeError):
+            raise BadRequest('Invalid page.')
+        reconciled = invoice._get_reconciled_payments()
+        linked = invoice.matched_payment_ids | reconciled
+        payments = env['account.payment'].search(company_domain() + [('id', 'in', linked.ids)],
+                                                 order='date desc,id desc', offset=offset, limit=26)
+        return json_response({'rows': [
+            {'id': p.id, 'date': str(p.date), 'name': p.name or '', 'reference': p.memo or '',
+             'amount': p.amount, 'currency': p.currency_id.name, 'method': p.payment_method_line_id.name,
+             'journal': p.journal_id.name, 'state': p.state, 'reconciled': p in reconciled}
+            for p in payments[:25]], 'more': len(payments) > 25})
 
     @http.route('/sat/api/sales/bill/<int:order_id>', type='http', auth='user', methods=['GET'])
     def bill(self, order_id, download='0'):

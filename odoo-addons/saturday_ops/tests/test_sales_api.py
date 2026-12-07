@@ -1,4 +1,6 @@
 import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from uuid import uuid4
 
 from odoo import Command
@@ -158,6 +160,32 @@ class TestSalesApi(HttpCase):
         reopened = self.url_open('/sat/api/sales/order/' + str(first['id']))
         self.assertEqual(reopened.json()['outstanding'], 0)
         self.assertEqual(reopened.json()['fulfillment'], 'dispatched')
+
+    def test_daily_sales_and_payment_history(self):
+        self.login()
+        first = self.success('generate', self.bill_data(2))
+        today = datetime.now(ZoneInfo('Asia/Colombo')).date().isoformat()
+        history = self.url_open('/sat/api/sales/history?day=' + today)
+        self.assertEqual(history.status_code, 200)
+        self.assertIn(first['id'], [row['id'] for row in history.json()['rows']])
+        self.assertEqual(self.url_open('/sat/api/sales/history?day=invalid').status_code, 400)
+        self.assertEqual(self.url_open('/sat/api/sales/history?day=2000-01-01').json()['rows'], [])
+        url = '/sat/api/sales/payments/' + str(first['id'])
+        self.assertEqual(self.url_open(url).json()['rows'], [])
+        payment = {'key': str(uuid4()), 'orderId': first['id'], 'amount': '150.00',
+                   'methodId': self.method.id, 'reference': 'Synthetic history receipt'}
+        self.success('payment', payment)
+        self.success('payment', payment)
+        rows = self.url_open(url).json()['rows']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['amount'], 150)
+        self.assertEqual(rows[0]['reference'], payment['reference'])
+        self.assertEqual(rows[0]['currency'], 'LKR')
+        self.assertTrue(rows[0]['reconciled'])
+        self.assertEqual(self.url_open(url + '?page=2').json()['rows'], [])
+        self.authenticate(self.no_sales.login, self.no_sales.login)
+        self.assertEqual(self.url_open(url).status_code, 403)
+        self.assertEqual(self.url_open('/sat/api/sales/history?day=' + today).status_code, 403)
 
     def test_rollback_and_authorization(self):
         self.login()
