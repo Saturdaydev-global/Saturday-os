@@ -18,6 +18,66 @@ interface PurchasingResult {
   canPay: boolean;
 }
 
+interface MaterialMovement extends Named {
+  reference: string;
+  source: string;
+  destination: string;
+  quantity: number;
+  unit: string;
+  lot: string;
+}
+interface MaterialHistory {
+  day: string;
+  page: number;
+  pageSize: number;
+  count: number;
+  rows: MaterialMovement[];
+}
+
+function MaterialReport({warehouseId, refresh}: {warehouseId: number; refresh: number}) {
+  const [day, setDay] = useState('');
+  const [page, setPage] = useState(1);
+  const [report, setReport] = useState<MaterialHistory>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams({warehouse_id: String(warehouseId), page: String(page)});
+    if (day) params.set('day', day);
+    setReport(undefined);
+    setError('');
+    get<MaterialHistory>(`/sat/api/purchasing/material-history?${params}`, controller.signal)
+      .then(result => {if (!controller.signal.aborted) setReport(result);})
+      .catch((err: Error) => {if (!controller.signal.aborted) setError(err.message);});
+    return () => controller.abort();
+  }, [warehouseId, day, page, refresh]);
+  return <section>
+    <div className="list-header"><h2>Daily material movements</h2></div>
+    <label>Report date
+      <input type="date" value={day || report?.day || ''} onChange={e => {
+        setReport(undefined); setDay(e.target.value); setPage(1);
+      }}/>
+    </label>
+    <p className="small">Completed movements touching the warehouse stock location, by Sri Lanka date. Quantities use each movement's recorded unit.</p>
+    {error && <p role="alert" className="error">{error}</p>}
+    {!report && !error && <p role="status">Loading movements…</p>}
+    {report && <>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Material</th><th>Reference</th><th>From</th><th>To</th><th>Lot</th><th className="number">Quantity</th></tr></thead>
+        <tbody>{report.rows.map(row => <tr key={row.id}>
+          <td>{row.name}</td><td>{row.reference}</td><td>{row.source}</td><td>{row.destination}</td>
+          <td>{row.lot || '—'}</td><td className="number">{formatQuantity(row.quantity)} {row.unit}</td>
+        </tr>)}
+        {!report.rows.length && <tr><td colSpan={6}>No completed material movements on this date.</td></tr>}</tbody>
+      </table></div>
+      <div className="pagination">
+        <button className="secondary" disabled={page === 1} onClick={() => {setReport(undefined); setPage(p => p - 1);}}>Previous</button>
+        <span>Page {page} · {report.count} movements</span>
+        <button className="secondary" disabled={page * report.pageSize >= report.count} onClick={() => {setReport(undefined); setPage(p => p + 1);}}>Next</button>
+      </div>
+    </>}
+  </section>;
+}
+
 function ActionLink({label, action}: {label: string; action: string}) {
   return <a className="secondary" href={`/odoo/action-${action}`}>{label}</a>;
 }
@@ -100,6 +160,7 @@ export function Purchasing() {
           <span>Page {page}</span>
           <button className="secondary" disabled={page * data.pageSize >= data.count} onClick={() => {setData(undefined); setPage(p => p + 1)}}>Next</button>
         </div>
+        {!!data.warehouseId && <MaterialReport key={data.warehouseId} warehouseId={data.warehouseId} refresh={refresh}/>}
         <section style={{display: 'flex', flexWrap: 'wrap', gap: 12, margin: '24px 0'}}>
           <ActionLink label="Manage materials" action="saturday_ops.action_raw_materials"/>
           <ActionLink label="Stock movements" action="saturday_ops.action_material_history"/>

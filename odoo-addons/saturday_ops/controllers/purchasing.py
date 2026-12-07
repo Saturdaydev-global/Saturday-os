@@ -1,6 +1,9 @@
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
+
 from odoo import http
 from odoo.http import request
-from werkzeug.exceptions import NotFound
+from werkzeug.exceptions import BadRequest, NotFound
 
 from .operations import json_response, parse_positive, require_stock_access
 
@@ -38,4 +41,49 @@ class Purchasing(http.Controller):
             'rows': rows, 'count': count, 'page': page_number, 'pageSize': 50,
             'canPurchase': env.user.has_group('purchase.group_purchase_user'),
             'canPay': env.user.has_group('account.group_account_invoice'),
+        })
+
+
+    @http.route('/sat/api/purchasing/material-history', type='http', auth='user', methods=['GET'])
+    def material_history(self, warehouse_id=None, day=None, page='1'):
+        require_stock_access()
+        env = request.env
+        warehouse = env['stock.warehouse'].search([
+            ('company_id', '=', env.company.id),
+            ('id', '=', parse_positive(warehouse_id, 'warehouse')),
+        ], limit=1)
+        if not warehouse:
+            raise NotFound('Warehouse not found.')
+        local_zone = ZoneInfo('Asia/Colombo')
+        try:
+            report_day = date.fromisoformat(day) if day is not None else datetime.now(local_zone).date()
+            if day is not None and day != report_day.isoformat():
+                raise ValueError()
+            start = datetime.combine(report_day, time.min, local_zone).astimezone(timezone.utc).replace(tzinfo=None)
+            end = datetime.combine(report_day + timedelta(days=1), time.min, local_zone).astimezone(timezone.utc).replace(tzinfo=None)
+        except (ValueError, TypeError, OverflowError):
+            raise BadRequest('Invalid report date.')
+        page_number = parse_positive(page, 'page', maximum=10000)
+        domain = [
+            ('company_id', '=', env.company.id),
+            ('state', '=', 'done'),
+            ('product_id.sat_raw_material', '=', True),
+            ('move_id.date', '>=', start),
+            ('move_id.date', '<', end),
+            '|', ('location_id', 'child_of', warehouse.lot_stock_id.id),
+            ('location_dest_id', 'child_of', warehouse.lot_stock_id.id),
+        ]
+        lines = env['stock.move.line']
+        rows = lines.search(domain, order='id desc', limit=50, offset=(page_number - 1) * 50)
+        return json_response({
+            'day': report_day.isoformat(), 'page': page_number, 'pageSize': 50,
+            'count': lines.search_count(domain),
+            'rows': [{
+                'id': line.id, 'name': line.product_id.display_name,
+                'reference': line.move_id.reference or '',
+                'source': line.location_id.complete_name,
+                'destination': line.location_dest_id.complete_name,
+                'quantity': line.quantity, 'unit': line.product_uom_id.name,
+                'lot': line.lot_id.name or '',
+            } for line in rows],
         })
