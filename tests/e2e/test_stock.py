@@ -169,6 +169,27 @@ class StockAcceptance(unittest.TestCase):
         expect(page.get_by_role("row").filter(has_text="QA-RED-100")).to_be_visible()
         self.assert_stock(context)
 
+    def test_st04_session_revocation_hides_previous_answer(self):
+        context = self.context("qa_stock", service_workers="block")
+        page = self.open_stock(context)
+        page.get_by_label("Required quantity").fill("75")
+        expect(page.get_by_text("Enough stock", exact=True)).to_be_visible()
+        response = context.request.post("/web/session/destroy", data={
+            "jsonrpc": "2.0", "method": "call", "params": {}, "id": 2,
+        })
+        self.assertEqual(response.status, 200)
+        self.assertNotIn("error", response.json())
+        denied = self.stock(context)
+        self.assertFalse(denied.ok and "application/json" in
+                         denied.headers.get("content-type", ""))
+        page.get_by_role("button", name="Refresh").click()
+        expect(page.get_by_text("Enough stock", exact=True)).to_have_count(0)
+        expect(page.get_by_text("Available stock", exact=True)).to_have_count(0)
+        expect(page.get_by_role("alert")).to_be_visible()
+        expect(page.get_by_text("Enough stock", exact=True)).to_have_count(0)
+        fresh = self.context("qa_stock")
+        self.assert_stock(fresh)
+
     def test_st04_idle_expiry_and_refresh(self):
         context = self.context("qa_stock")
         page = self.open_stock(context)

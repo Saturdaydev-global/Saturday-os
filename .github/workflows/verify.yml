@@ -134,6 +134,21 @@ jobs:
           python tests/qa/test_sales_concurrency.py 2>&1 | tee sales-concurrency.log
           docker compose run --rm -T -e SAT_QA_DISPOSABLE odoo odoo shell -d saturday --no-http < tests/qa/audit_sales.py | tee sales-audit.log
           grep -q 'Native committed audit passed' sales-audit.log
+      - name: Verify independent committed vendor payment races
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
+        env:
+          SAT_QA_DISPOSABLE: '1'
+          SAT_PURCHASING_DISPOSABLE: '1'
+          SAT_QA_PASSWORD: ci-only-independent-qa-password
+          SAT_PASSWORD: ci-only-independent-qa-password
+          SAT_URL: http://127.0.0.1:8069
+        run: |
+          set -euo pipefail
+          python -m pip install requests==2.32.5
+          docker compose run --rm -T -e SAT_QA_DISPOSABLE -e SAT_QA_PASSWORD odoo odoo shell -d saturday --no-http < tests/qa/seed_purchasing.py > "$RUNNER_TEMP/sat-qa-vendor-seed.log"
+          tail -n 1 "$RUNNER_TEMP/sat-qa-vendor-seed.log" > "$RUNNER_TEMP/sat-qa-vendor.json"
+          python -c 'import json, os, subprocess, sys; subprocess.run([sys.executable, "tests/purchasing-concurrency.py"], env={**os.environ, **json.load(open(sys.argv[1]))}, check=True, timeout=600)' "$RUNNER_TEMP/sat-qa-vendor.json" 2>&1 | tee purchasing-concurrency.log
+          grep -q 'Independent vendor payment replay and competing payable contention passed.' purchasing-concurrency.log
       - name: Rehearse database and filestore restore
         if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
         run: |
@@ -161,6 +176,7 @@ jobs:
             factory-journey.log
             factory-audit.log
             sales-audit.log
+            purchasing-concurrency.log
             browser-evidence/
           if-no-files-found: error
           retention-days: 7
