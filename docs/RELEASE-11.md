@@ -4,16 +4,16 @@ Canonical target: December 11, 2026, Asia/Colombo. Lead directs work; owner acti
 
 | Agent | Release issue | Branch | Existing PR | Target |
 |---|---|---|---|---|
-| 1 Production | #9 | work/production | #2 | Dec 8 |
-| 2 Sales and billing | #10 | work/sales-billing | #5 | Dec 9 |
-| 3 Purchasing and expenses | #11 | work/purchasing-expenses | #3 | Dec 9–10 |
-| 4 Employees and salaries | #12 | work/employees | #1 | Dec 10 |
-| 5 DevOps and releases | #13 | work/releases | #7 | Dec 11; CI first |
+| 1 Production | #9 | work/production | #2 merged | Dec 8 |
+| 2 Sales and billing | #10 | work/sales-billing | #5 merged | Dec 9 |
+| 3 Purchasing and expenses | #11 | work/purchasing-expenses | #3 merged | Dec 9–10 |
+| 4 Employees and salaries | #12 | work/employees | #1 merged | Dec 10 |
+| 5 DevOps and releases | #13 | work/releases | #7 merged | Dec 11; CI first |
 | 6 Product designer | #14 | work/design | #19 merged (preferences only) | Design direction first |
-| 7 Frontend engineer | #15 | work/frontend | #4 | Dec 10 |
-| 8 Independent QA | #16 | work/qa | #8 | Continuous; final Dec 11 |
+| 7 Frontend engineer | #15 | work/frontend | #4 merged | Dec 10 |
+| 8 Independent QA | #16 | work/qa | #8 merged | Continuous; final Dec 11 |
 | 9 Independent reviewer | #17 | Read-only, PR comments | All | Continuous |
-| Lead integration | #18 | main / work/integration | #20 combined candidate | Dec 11 |
+| Lead integration | #18 | main / work/integration | #20 merged | Dec 11 |
 
 Known Stock Finder defect #6 belongs to Frontend + QA; lead verifies integration. All checklist issues remain open at creation; lead checks verified evidence and closes them. These are release outcomes, not a claim that existing implementations are complete.
 
@@ -40,3 +40,7 @@ Current integration evidence, unresolved blockers, and exact verification runs: 
 ## Integrated candidate
 
 PR #19 merged into main at 9536f26. PR #20 on work/integration combines the seven remaining workstream heads and lead integration corrections. Latest observed code revision cb50f0f; run 47693779488 pending at checkpoint. See HANDOFF.md for exact evidence. Do not merge individual feature PRs separately while the combined candidate is active. Lead owns integration corrections; QA and reviewer verify #20. No release or deployment approval.
+
+## Merge completion — Dec 7
+
+All eight formerly open PRs (#1–5, #7–8, #20) merged through db89b37; design #19 merged earlier. Zero open PRs at inspection. Linux combined verification green (47781584210, job 146501634988); previous unchanged Windows packaging succeeded (47777900967), exact repeat still running at observation. Main CI follows the merge. No client release or deployment approval; keep release acceptance issues open. See HANDOFF.md for evidence and outstanding gates.
