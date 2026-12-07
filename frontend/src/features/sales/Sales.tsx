@@ -113,6 +113,8 @@ export function Sales(){
   const [amount,setAmount]=useState('');
   const [method,setMethod]=useState(0);
   const [reference,setReference]=useState('');
+  const [correctionReason,setCorrectionReason]=useState('');
+  const [goodsReturned,setGoodsReturned]=useState(false);
   useEffect(()=>{
     const c=new AbortController();
     get<Catalog>('/sat/api/catalog',c.signal).then(data=>{
@@ -179,7 +181,7 @@ export function Sales(){
         try{
           const result=await executeIntent(localStorage,requestScope,next,
             ()=>mutate(next,options.csrf,requestScope),()=>setPending(next));
-          setBill(result);setPending(undefined);setAmount('');setReference('');
+          setBill(result);setPending(undefined);setAmount('');setReference('');setCorrectionReason('');setGoodsReturned(false);
           setHistoryPage(1);setRefresh(n=>n+1);
         }catch(e){
           setPending(loadIntent(localStorage,requestScope));
@@ -209,7 +211,7 @@ export function Sales(){
   async function openOrder(id:number){
     if(inFlight.current)return;
     inFlight.current=true;setBusy(true);setError('');
-    try{setBill(await get<Bill>(`/sat/api/sales/order/${id}`));setAmount('');setReference('')}
+    try{setBill(await get<Bill>(`/sat/api/sales/order/${id}`));setAmount('');setReference('');setCorrectionReason('');setGoodsReturned(false)}
     catch(e){setError(e instanceof Error?e.message:'Could not load bill.')}
     finally{inFlight.current=false;setBusy(false)}
   }
@@ -255,10 +257,10 @@ export function Sales(){
         <a className="secondary" href={`/sat/api/sales/bill/${bill.id}`}>Open / print PDF</a>
         <a className="secondary" href={`/sat/api/sales/bill/${bill.id}?download=1`}>Download PDF</a>
         {bill.fulfillment==='reserved'&&<button className="secondary" disabled={blocked} onClick={()=>{if(confirm('Dispatch all reserved goods?'))start('dispatch',{orderId:bill.id})}}>Dispatch</button>}
-        {!['dispatched','cancelled'].includes(bill.fulfillment)&&bill.paymentState==='not_paid'&&<button className="secondary" disabled={blocked} onClick={()=>{if(confirm('Cancel this order and reverse the unpaid invoice?'))start('cancel',{orderId:bill.id})}}>Cancel order</button>}
+        {!['dispatched','cancelled','corrected','returned'].includes(bill.fulfillment)&&bill.paymentState==='not_paid'&&<button className="secondary" disabled={blocked} onClick={()=>{if(confirm('Cancel this order and reverse the unpaid invoice?'))start('cancel',{orderId:bill.id})}}>Cancel order</button>}
       </div>
       <iframe key={bill.id+":"+bill.outstanding+":"+bill.paymentState} title="Posted invoice" className="sales-pdf" src={`/sat/api/sales/bill/${bill.id}`}/>
-      {bill.fulfillment!=='cancelled'&&bill.outstanding>0&&<form onSubmit={e=>{e.preventDefault();start('payment',{orderId:bill.id,amount,methodId:method,reference})}}>
+      {!['cancelled','corrected','returned'].includes(bill.fulfillment)&&bill.outstanding>0&&<form onSubmit={e=>{e.preventDefault();start('payment',{orderId:bill.id,amount,methodId:method,reference})}}>
         <fieldset className="sales-payment" disabled={blocked}>
           <label>Payment amount (LKR)<input required type="number" min="0.01" max={bill.outstanding} step="0.01" value={amount} onChange={e=>setAmount(e.target.value)}/></label>
           <label>Payment method<select required value={method||''} onChange={e=>setMethod(Number(e.target.value))}><option value="">Select method</option>{options?.methods.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
@@ -267,6 +269,16 @@ export function Sales(){
           {!options?.methods.length&&<p className="small">Configure an inbound payment method and outstanding account in Management.</p>}
         </fieldset>
       </form>}
+      {bill.creditNote&&<p>Credit note {bill.creditNote} · Remaining customer credit {lkr(bill.creditOutstanding??0)}. No automatic cash refund.</p>}
+      {options?.canCorrect&&['reserved','dispatched'].includes(bill.fulfillment)&&<form onSubmit={e=>{
+        e.preventDefault();if(confirm('Post a full credit note and correct this order?'))start('correct',{orderId:bill.id,reason:correctionReason,goodsReturned:bill.fulfillment==='dispatched'&&goodsReturned});
+      }}><fieldset className="sales-payment" disabled={blocked}>
+        <legend>Full order correction</legend>
+        <label>Correction reason<input required maxLength={120} value={correctionReason} onChange={e=>setCorrectionReason(e.target.value)}/></label>
+        {bill.fulfillment==='dispatched'&&<label><input type="checkbox" required checked={goodsReturned} onChange={e=>setGoodsReturned(e.target.checked)}/> All goods physically returned in saleable condition</label>}
+        <p className="small">Posts a full native credit note; money already paid remains customer credit. Does not issue a cash refund.</p>
+        <button className="secondary" type="submit">Correct full order</button>
+      </fieldset></form>}
       <PaymentHistory key={bill.id} orderId={bill.id} refresh={refresh}/>
     </section>}
     <section className="sales-history"><h2>Sales history / daily report</h2>

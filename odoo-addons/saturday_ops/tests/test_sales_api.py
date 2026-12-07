@@ -24,6 +24,9 @@ class TestSalesApi(HttpCase):
         cls.operator = new_test_user(env, login='sat_sales_operator',
             groups='base.group_user,base.group_partner_manager,stock.group_stock_user,sales_team.group_sale_salesman,account.group_account_invoice',
             company_id=cls.company.id)
+        cls.manager = new_test_user(env, login='sat_sales_manager',
+            groups='base.group_user,base.group_partner_manager,stock.group_stock_manager,sales_team.group_sale_manager,account.group_account_manager',
+            company_id=cls.company.id)
         cls.no_contacts = new_test_user(env, login='sat_sales_no_contacts',
             groups='base.group_user,stock.group_stock_user,sales_team.group_sale_salesman,account.group_account_invoice',
             company_id=cls.company.id)
@@ -160,6 +163,36 @@ class TestSalesApi(HttpCase):
         reopened = self.url_open('/sat/api/sales/order/' + str(first['id']))
         self.assertEqual(reopened.json()['outstanding'], 0)
         self.assertEqual(reopened.json()['fulfillment'], 'dispatched')
+
+    def test_manager_paid_dispatch_return_credit_and_replay(self):
+        self.login()
+        first = self.success('generate', self.bill_data(2))
+        self.success('payment', {'key': str(uuid4()), 'orderId': first['id'], 'amount': '150',
+                                'methodId': self.method.id, 'reference': 'Synthetic partial receipt'})
+        self.success('dispatch', {'key': str(uuid4()), 'orderId': first['id']})
+        data = {'key': str(uuid4()), 'orderId': first['id'], 'reason': 'Synthetic returned order',
+                'goodsReturned': True}
+        self.assertEqual(self.post('correct', data).status_code, 403)
+        self.authenticate(self.manager.login, self.manager.login)
+        options = self.url_open('/sat/api/sales/options').json()
+        self.assertTrue(options['canCorrect'])
+        self.csrf, self.scope = options['csrf'], options['scope']
+        self.assertEqual(self.post('correct', dict(data, goodsReturned=False)).status_code, 400)
+        corrected = self.success('correct', data)
+        self.assertEqual(corrected['fulfillment'], 'returned')
+        self.assertEqual(corrected['outstanding'], 0)
+        self.assertEqual(corrected['creditOutstanding'], 150)
+        self.assertEqual(self.stock(), [(10, 10), (10, 10)])
+        self.assertEqual(self.success('correct', data)['creditNote'], corrected['creditNote'])
+        self.assertEqual(self.post('correct', dict(data, reason='Different')).status_code, 409)
+        self.assertEqual(self.post('correct', dict(data, key=str(uuid4()))).status_code, 409)
+        self.env.invalidate_all()
+        order = self.env['sale.order'].browse(first['id'])
+        invoice = self.env['account.move'].browse(first['invoiceId'])
+        self.assertEqual(invoice.reversal_move_ids, order.sat_credit_note_id)
+        self.assertEqual(order.sat_credit_note_id.state, 'posted')
+        self.assertEqual(len(order.picking_ids.filtered(lambda p: p.return_id)), 1)
+        self.assertEqual(len(invoice._get_reconciled_payments()), 1)
 
     def test_daily_sales_and_payment_history(self):
         self.login()
