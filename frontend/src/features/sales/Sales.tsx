@@ -63,6 +63,29 @@ function ProductRow({item,catalog,warehouse,editable,onChange,remove,disabled}:{
   </fieldset>
 }
 
+interface PaymentRow {id:number;date:string;name:string;reference:string;amount:number;currency:string;method:string;journal:string;state:string;reconciled:boolean}
+function PaymentHistory({orderId,refresh}:{orderId:number;refresh:number}){
+  const [page,setPage]=useState(1);
+  const [result,setResult]=useState<{rows:PaymentRow[];more:boolean}>();
+  const [error,setError]=useState('');
+  useEffect(()=>{
+    const c=new AbortController();setResult(undefined);setError('');
+    get<{rows:PaymentRow[];more:boolean}>(`/sat/api/sales/payments/${orderId}?page=${page}`,c.signal)
+      .then(data=>{if(!c.signal.aborted)setResult(data)})
+      .catch(e=>{if(!c.signal.aborted)setError(e.message)});
+    return()=>c.abort();
+  },[orderId,page,refresh]);
+  return <section><h3>Payment history</h3>
+    <p className="small">Native linked payments. Amount is the full payment value, not necessarily the allocation to this invoice.</p>
+    {error&&<p role="alert" className="error">{error}</p>}
+    {!result&&!error&&<p role="status">Loading payments…</p>}
+    {result&&<><div className="table-wrap"><table><thead><tr><th>Date / receipt</th><th>Reference</th><th>Method / journal</th><th>Payment amount</th><th>State</th></tr></thead>
+      <tbody>{result.rows.map(p=><tr key={p.id}><td>{p.date} / {p.name}</td><td>{p.reference||'—'}</td><td>{p.method} / {p.journal}</td><td>{p.currency} {p.amount.toFixed(2)}</td><td>{p.state.replaceAll('_',' ')} · {p.reconciled?'Reconciled':'Linked'}</td></tr>)}
+      {!result.rows.length&&<tr><td colSpan={5}>No linked payments.</td></tr>}</tbody></table></div>
+      <div className="pagination"><button className="secondary" disabled={page===1} onClick={()=>setPage(n=>n-1)}>Previous payments</button><span>Page {page}</span><button className="secondary" disabled={!result.more} onClick={()=>setPage(n=>n+1)}>Next payments</button></div></>}
+  </section>
+}
+
 export function Sales(){
   const [catalog,setCatalog]=useState<Catalog>();
   const [options,setOptions]=useState<Options>();
@@ -77,6 +100,7 @@ export function Sales(){
   const sequence=useRef(1);
   const [history,setHistory]=useState<History>();
   const [historyPage,setHistoryPage]=useState(1);
+  const [reportDay,setReportDay]=useState('');
   const [refresh,setRefresh]=useState(0);
   const [bill,setBill]=useState<Bill>();
   const [pending,setPending]=useState<Pending>();
@@ -107,11 +131,11 @@ export function Sales(){
   useEffect(()=>{
     const c=new AbortController();
     setHistory(undefined);
-    get<History>(`/sat/api/sales/history?page=${historyPage}`,c.signal)
+    get<History>('/sat/api/sales/history?'+new URLSearchParams({page:String(historyPage),day:reportDay}),c.signal)
       .then(data=>{if(!c.signal.aborted)setHistory(data)})
       .catch(e=>{if(!c.signal.aborted)setLoadError(e.message)});
     return()=>c.abort();
-  },[historyPage,refresh]);
+  },[historyPage,refresh,reportDay]);
   const scope=options?.scope;
   useEffect(()=>{
     setIntentReady(false);
@@ -243,12 +267,15 @@ export function Sales(){
           {!options?.methods.length&&<p className="small">Configure an inbound payment method and outstanding account in Management.</p>}
         </fieldset>
       </form>}
+      <PaymentHistory key={bill.id} orderId={bill.id} refresh={refresh}/>
     </section>}
-    <section className="sales-history"><h2>Sales history</h2>
+    <section className="sales-history"><h2>Sales history / daily report</h2>
+      <label>Order date (Sri Lanka)<input type="date" value={reportDay} onChange={e=>{setHistory(undefined);setReportDay(e.target.value);setHistoryPage(1)}}/></label>
+      <p className="small">Filter orders by local date. Totals and outstanding balances are current invoice values; cancelled orders remain visible.</p>
       {!history&&<p role="status">Loading history…</p>}
-      {history&&<><div className="table-wrap"><table><thead><tr><th>Order / bill</th><th>Customer</th><th>Total (LKR)</th><th>Outstanding</th><th>Fulfillment</th><th>Payment</th><th/></tr></thead>
-        <tbody>{history.rows.map(row=><tr key={row.id}><td>{row.number} / {row.invoice}</td><td>{row.customer}</td><td>{lkr(row.total)}</td><td>{lkr(row.outstanding)}</td><td>{row.fulfillment}</td><td>{row.paymentState.replaceAll('_',' ')}</td><td><button className="secondary" disabled={blocked} onClick={()=>void openOrder(row.id)}>Open</button></td></tr>)}
-        {!history.rows.length&&<tr><td colSpan={7}>No bills yet.</td></tr>}</tbody></table></div>
+      {history&&<><div className="table-wrap"><table><thead><tr><th>Order / bill</th><th>Order date (UTC)</th><th>Customer</th><th>Total (LKR)</th><th>Outstanding</th><th>Fulfillment</th><th>Payment</th><th/></tr></thead>
+        <tbody>{history.rows.map(row=><tr key={row.id}><td>{row.number} / {row.invoice}</td><td>{row.date}</td><td>{row.customer}</td><td>{lkr(row.total)}</td><td>{lkr(row.outstanding)}</td><td>{row.fulfillment}</td><td>{row.paymentState.replaceAll('_',' ')}</td><td><button className="secondary" disabled={blocked} onClick={()=>void openOrder(row.id)}>Open</button></td></tr>)}
+        {!history.rows.length&&<tr><td colSpan={8}>No bills for this selection.</td></tr>}</tbody></table></div>
         <div className="pagination"><button className="secondary" disabled={historyPage===1||busy} onClick={()=>setHistoryPage(p=>p-1)}>Previous</button><span>Page {historyPage}</span><button className="secondary" disabled={!history.more||busy} onClick={()=>setHistoryPage(p=>p+1)}>Next</button></div></>}
     </section>
   </>
