@@ -37,3 +37,9 @@ PR #21 head 528a51537a5dd5f8e3e5536157554d9c9b33a0e6 verified Linux/Windows run 
 ### December 7 final follow-up — sales reporting
 
 Added role/company-scoped native linked payment history and date-filtered sales history (Asia/Colombo order date; current invoice balances, not historical snapshots). Payment values are full payment values, not allocations. Native regression covers duplicate payment, date filtering, pagination and unauthorized access. Paid/dispatched returns and comprehensive operator browser journeys remain engineering work; do not close #10 on this change alone.
+
+
+## Dec 7 lead checkpoint
+
+- #27 merged at 261844824e7083eccfea51f4290f2cac18bb64c7; exact head 5f2f95ab6f2e383261e0995c3410559b4b005050, CI 47869520815 (23 frontend, 39 native, 10 browser/API; Linux and Windows passed). Native linked payment history and local-date order report with current balances.
+- #29 head 00fb15c171da44624051a7423aaa2c2ba1a3dc3a, CI 47870629631: Linux passed 23 frontend, 40 native, 10 browser/API; Windows pending at checkpoint. Manager-only full saleable return with original lots and posted credit note; existing payment retained as customer credit. Not merged at checkpoint. Partial/damaged returns, refund/correction workflow, full phone/desktop billing and addon upgrade rehearsal remain engineering tasks; actual client return/payment policy requires owner decision.

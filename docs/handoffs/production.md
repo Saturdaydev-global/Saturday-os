@@ -33,3 +33,9 @@ PR #21 head 528a51537a5dd5f8e3e5536157554d9c9b33a0e6 verified Linux/Windows run 
 ## Dec 7 production recovery follow-up
 
 Branch `work/dec7-production-recovery` from main `f454459`. Replaces tab-only pending production entry with scoped localStorage and Web Locks, preserves exact payload on ambiguous responses, binds successful and definite initial rollback receipts to request key and authenticated scope, and migrates legacy tab entries conservatively. Added unit, native HTTP and browser close/reopen retry checks. Exact CI pending; no claim of verification yet. Storage remains browser-profile local and is not an offline queue. Post-release damage, material issue/return and complete daily production reporting remain outstanding.
+
+
+## Dec 7 lead checkpoint
+
+- #25 merged at f7c67351d0b2326b05b4b3491c7f024cb2a92e20; exact head dcfc10937c8111970c33178f2fad964489a6050f, CI 47868062573 (27 frontend, 38 native, 10 browser/API; Linux and Windows passed). Scoped durable production intent, Web Locks, tab closure/response interruption replay verified in committed factory journey. Full browser-process restart not separately verified.
+- #28 head 811c4fbc2827185ff93cda7dd7fdba1b4728dbc3, CI 47870070516: Linux passed 27 frontend, 39 native, 10 browser/API; Windows pending at checkpoint. Manager native lot-specific scrap of unreserved stock at warehouse stock root, durable key and daily production history. Not merged at checkpoint. Material issue/return, broader location handling, full desktop/mobile journey and addon upgrade rehearsal remain engineering tasks.

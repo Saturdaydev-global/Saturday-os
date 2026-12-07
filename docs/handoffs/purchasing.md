@@ -53,3 +53,10 @@ PR #21 head 528a51537a5dd5f8e3e5536157554d9c9b33a0e6 verified Linux/Windows run 
 ## Dec 7 final completion follow-up
 
 Scoped branch `work/dec7-purchasing-receipt-report` from verified main `f454459`. Added daily warehouse raw-material movement report using completed native stock move lines and Asia/Colombo date boundaries; React date filter and pagination. Added native partial receipt/backorder evidence and retry regression, plus report HTTP permission/date/quantity regression. No new dependencies, financial ledger or client-specific data. Local GitHub DNS and Docker unavailable; exact branch CI and browser report interaction are required before calling this verified. Supplier/receipt/bill/payment entry, expense report and utility operator UI remain outstanding.
+
+
+## Dec 7 lead checkpoint
+
+- #24 merged at bce1cc28be40b00ee97a92096f292dfa74524994; exact head fae9161c1c557cac2dc91c071127b157e6f5e28f, CI 47867359124 (23 frontend, 40 native, 10 browser/API; Linux and Windows passed). Daily material movements and native partial receipt/backorder evidence verified.
+- #26 receiving: original browser failure before entry; second CI 47870858597 reached both successful partial/backorder receipts on desktop and mobile but movement-history count failed. Fixed duplicate React sibling keys, named report table and added API movement-count/quantity assertions. Exact head 3ff297305d3aae10c6d16f7a77387b0c4d723f0b, CI 47872606472 pending; do not merge until green.
+- #30 native utility account/draft bill/posting, purchase bill, vendor voucher payment and history/manager invoice-date report; scoped durable intent and synthetic HTTP regression. Latest head d11d7bec5d02a9430578b6d8d0a72274e1d1e6e8, CI 47872640332 pending; includes #26 code/fix. Not merged. Supplier profile/PO entry and supplier history UI, complete expense/cash-date reports, tracked receipt support where needed and desktop/mobile expense journey remain engineering work.
