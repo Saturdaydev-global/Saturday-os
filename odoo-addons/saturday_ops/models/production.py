@@ -81,3 +81,42 @@ class MrpProduction(models.Model):
         if not self.env.user.has_group('mrp.group_mrp_manager'):
             raise AccessError('Manufacturing manager permission is required.')
         return super().write(vals)
+
+
+class StockScrap(models.Model):
+    _inherit = 'stock.scrap'
+
+    sat_damage_key = fields.Char(copy=False, readonly=True, index=True)
+    sat_damage_hash = fields.Char(copy=False, readonly=True)
+    sat_damage_batch_id = fields.Many2one('mrp.production', copy=False, readonly=True,
+                                         check_company=True, ondelete='restrict')
+    _sat_damage_unique = models.Constraint('UNIQUE(company_id, sat_damage_key)',
+                                           'This damage request has already been recorded.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        metadata = {'sat_damage_key': False, 'sat_damage_hash': False, 'sat_damage_batch_id': False}
+        if any(metadata.keys() & vals.keys() for vals in vals_list):
+            raise AccessError('Damage request metadata is managed by Saturday OS.')
+        return super().create([dict(vals, **metadata) for vals in vals_list])
+
+    def write(self, vals):
+        if {'sat_damage_key', 'sat_damage_hash', 'sat_damage_batch_id'} & vals.keys():
+            raise AccessError('Damage request metadata cannot be edited.')
+        if any(scrap.sat_damage_key and scrap.state == 'done' for scrap in self) and {
+            'company_id', 'product_id', 'product_uom_id', 'lot_id', 'location_id',
+            'scrap_location_id', 'scrap_qty', 'state', 'origin', 'owner_id', 'package_id',
+        } & vals.keys():
+            raise AccessError('Recorded batch damage cannot be edited.')
+        return super().write(vals)
+
+    def do_scrap(self):
+        if any(scrap.sat_damage_key and scrap.state == 'done' for scrap in self):
+            raise ValidationError('This damage has already been recorded.')
+        return super().do_scrap()
+
+    @api.model
+    def _sat_create_damage(self, vals):
+        if not self.env.user.has_group('mrp.group_mrp_manager'):
+            raise AccessError('Manufacturing manager permission is required.')
+        return super().create([vals])
