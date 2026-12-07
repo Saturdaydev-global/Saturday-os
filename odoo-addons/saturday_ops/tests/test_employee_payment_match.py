@@ -35,7 +35,8 @@ class TestEmployeePaymentMatch(TransactionCase):
             'name': 'Synthetic accounting worker', 'company_id': cls.company.id, 'work_contact_id': cls.contact.id,
         })
         cls.manager = new_test_user(cls.env, login='sat_hr_accounting_test',
-                                    groups='base.group_user,hr.group_hr_manager,account.group_account_manager',
+                                    # Odoo Community account manager does not imply accounting readonly.
+                                    groups='base.group_user,hr.group_hr_manager,account.group_account_manager,account.group_account_readonly',
                                     company_id=cls.company.id)
         cls.hr_only = new_test_user(cls.env, login='sat_hr_no_accounting',
                                     groups='base.group_user,hr.group_hr_manager', company_id=cls.company.id)
