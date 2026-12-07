@@ -671,3 +671,29 @@ class TestExpensesApi(HttpCase):
         self.authenticate(self.denied.login, self.denied.login)
         self.assertEqual(self.url_open('/sat/api/expenses/history').status_code, 403)
 
+
+    def test_finance_only_operator_and_nine_utility_accounts(self):
+        self.login(self.manager)
+        for kind, count in [('water', 3), ('electricity', 5)]:
+            for index in range(count):
+                config = {'name': f'Synthetic {kind} {index}', 'kind': kind,
+                          'reference': f'QA-{kind}-{index}', 'supplierId': self.supplier.id}
+                created = self.committed('utility', config)
+                self.assertEqual(self.committed('utility', config)['id'], created['id'])
+        self.login(self.operator)
+        self.assertFalse(self.options['canConfigure'])
+        self.assertEqual(len(self.options['accounts']), 9)
+        self.assertEqual(sum(a['kind'] == 'water' for a in self.options['accounts']), 4)
+        self.assertEqual(sum(a['kind'] == 'electricity' for a in self.options['accounts']), 5)
+        self.assertEqual(self.url_open('/sat/?area=purchasing').status_code, 200)
+        self.assertEqual(self.url_open('/sat/').status_code, 403)
+        response = self.url_open('/sat/api/purchasing')
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertFalse(data['canStock'])
+        self.assertTrue(data['canPay'])
+        self.assertEqual(data['rows'], [])
+        self.assertEqual(data['warehouses'], [])
+        for path in ['/sat/api/catalog', '/sat/api/purchasing/material-history',
+                     '/sat/api/purchasing/receipts', '/sat/api/purchasing?warehouse_id=1']:
+            self.assertEqual(self.url_open(path).status_code, 403, path)

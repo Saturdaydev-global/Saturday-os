@@ -18,8 +18,17 @@ from .sales import label, money, positive
 class Purchasing(http.Controller):
     @http.route('/sat/api/purchasing', type='http', auth='user', methods=['GET'])
     def materials(self, warehouse_id=None, page='1'):
-        require_stock_access()
         env = request.env
+        can_pay = env.user.has_group('account.group_account_invoice')
+        if not env.user.has_group('stock.group_stock_user'):
+            if not can_pay or warehouse_id:
+                require_stock_access()
+            return json_response({
+                'warehouses': [], 'warehouseId': 0, 'rows': [], 'count': 0,
+                'page': 1, 'pageSize': 50, 'canStock': False,
+                'canPurchase': env.user.has_group('purchase.group_purchase_user'),
+                'canPay': True,
+            })
         warehouses = env['stock.warehouse'].search([('company_id', '=', env.company.id)], order='id')
         warehouse = warehouses[:1]
         if warehouse_id:
@@ -47,7 +56,7 @@ class Purchasing(http.Controller):
             'warehouseId': warehouse.id or 0,
             'rows': rows, 'count': count, 'page': page_number, 'pageSize': 50,
             'canPurchase': env.user.has_group('purchase.group_purchase_user'),
-            'canPay': env.user.has_group('account.group_account_invoice'),
+            'canStock': True, 'canPay': can_pay,
         })
 
 

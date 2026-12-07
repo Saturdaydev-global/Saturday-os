@@ -37,8 +37,9 @@ def template_domain():
 
 class SaturdayOperations(http.Controller):
     @http.route('/sat/', type='http', auth='user', methods=['GET'])
-    def app(self):
-        require_stock_access()
+    def app(self, area=None, **kwargs):
+        if area != 'purchasing' or not request.env.user.has_group('account.group_account_invoice'):
+            require_stock_access()
         file = APP / 'index.html'
         if not file.is_file():
             raise NotFound('Frontend build missing.')

@@ -127,6 +127,7 @@ if not buy_warehouse:
 buy_warehouse.in_type_id.create_backorder = "ask"
 for login, groups in [
     ("qa_buying", "base.group_partner_manager,stock.group_stock_user,purchase.group_purchase_user,account.group_account_invoice"),
+    ("qa_buying_finance", "account.group_account_invoice"),
     ("qa_buying_manager", "base.group_partner_manager,stock.group_stock_manager,purchase.group_purchase_manager,account.group_account_manager"),
 ]:
     user = new_test_user(buy, login=login, groups="base.group_user," + groups, company_id=buying_company.id)

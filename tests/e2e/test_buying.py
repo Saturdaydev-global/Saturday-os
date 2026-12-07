@@ -85,7 +85,13 @@ class BuyingAcceptance(unittest.TestCase):
                 expect(mpage.get_by_text("Recorded successfully.", exact=True)).to_be_visible()
                 account = next(a for a in manager.request.get("/sat/api/expenses/options").json()["accounts"]
                                if a["reference"] == f"QA-ACCOUNT-{index}")
-                page.reload()
+                finance = self.context("qa_buying_finance", viewport=viewport, service_workers="block",
+                                       is_mobile=index == 1, has_touch=index == 1)
+                page = finance.new_page()
+                page.goto("/sat/?area=purchasing")
+                expect(page.get_by_role("heading", name="Supplier bills and utilities")).to_be_visible()
+                expect(page.get_by_role("combobox", name="Warehouse", exact=True)).to_have_count(0)
+                self.assertEqual(finance.request.get("/sat/api/catalog").status, 403)
                 page.get_by_text("New utility bill", exact=True).click()
                 page.get_by_role("combobox", name="Utility account", exact=True).select_option(str(account["id"]))
                 page.get_by_role("combobox", name="Expense product", exact=True).select_option(str(f["buying_service"]))
