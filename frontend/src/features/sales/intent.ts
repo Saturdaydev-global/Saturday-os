@@ -1,7 +1,7 @@
 import {MutationError,type Bill,type Pending} from './api.ts';
 
 const prefix='sat.sales.pending.v1:';
-const actions=['generate','payment','cancel','dispatch','correct'];
+const actions=['generate','payment','cancel','dispatch','correct','return','refund'];
 
 export function intentStorageKey(scope:string):string {
   if(!/^[a-f0-9]{64}$/.test(scope)) throw new Error('Invalid sales account scope.');

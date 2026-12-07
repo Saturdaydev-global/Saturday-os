@@ -107,3 +107,38 @@ class AccountPayment(models.Model):
         if self.sat_sale_key or self.sat_sale_hash:
             raise AccessError('Sales request metadata is immutable.')
         return super().write({'sat_sale_key': key, 'sat_sale_hash': fingerprint})
+
+
+class AccountMove(models.Model):
+    _inherit = 'account.move'
+
+    sat_return_key = fields.Char(copy=False, readonly=True, index=True)
+    sat_return_hash = fields.Char(copy=False, readonly=True)
+    _sat_return_unique = models.Constraint(
+        'UNIQUE(company_id, sat_return_key)', 'This customer return is already recorded.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if any({'sat_return_key', 'sat_return_hash'} & vals.keys() for vals in vals_list):
+            raise AccessError('Return request metadata is managed by Saturday OS.')
+        return super().create([dict(vals, sat_return_key=False, sat_return_hash=False) for vals in vals_list])
+
+    def write(self, vals):
+        if {'sat_return_key', 'sat_return_hash'} & vals.keys():
+            raise AccessError('Return request metadata is immutable.')
+        if self.filtered('sat_return_key') and {'company_id', 'reversed_entry_id', 'move_type'} & vals.keys():
+            raise AccessError('A recorded return cannot change its invoice identity.')
+        return super().write(vals)
+
+    @api.ondelete(at_uninstall=False)
+    def _sat_preserve_return(self):
+        if self.filtered('sat_return_key'):
+            raise AccessError('Reverse the credit note rather than deleting its return request.')
+
+    def _sat_set_return_request(self, key, fingerprint):
+        self.ensure_one()
+        self.check_access('write')
+        if self.sat_return_key or not all(self.env.user.has_group(group) for group in (
+                'sales_team.group_sale_manager', 'stock.group_stock_manager', 'account.group_account_manager')):
+            raise AccessError('Manager permission is required and return request metadata is immutable.')
+        return super().write({'sat_return_key': key, 'sat_return_hash': fingerprint})

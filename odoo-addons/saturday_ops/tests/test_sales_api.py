@@ -57,6 +57,8 @@ class TestSalesApi(HttpCase):
         })
         cls.method = journal.inbound_payment_method_line_ids[:1]
         cls.method.payment_account_id = cash
+        cls.refund_method = journal.outbound_payment_method_line_ids[:1]
+        cls.refund_method.payment_account_id = cash
         # Odoo 19 prefers an active unrestricted pricelist over the config fallback.
         pricelists = env['product.pricelist']
         first = pricelists.search([
@@ -193,6 +195,53 @@ class TestSalesApi(HttpCase):
         self.assertEqual(order.sat_credit_note_id.state, 'posted')
         self.assertEqual(len(order.picking_ids.filtered(lambda p: p.return_id)), 1)
         self.assertEqual(len(invoice._get_reconciled_payments()), 1)
+
+    def test_partial_damaged_return_and_refund(self):
+        self.login()
+        first = self.success('generate', self.bill_data(3))
+        self.success('payment', {'key': str(uuid4()), 'orderId': first['id'], 'amount': '600',
+                                 'methodId': self.method.id, 'reference': 'Synthetic paid bill'})
+        self.success('dispatch', {'key': str(uuid4()), 'orderId': first['id']})
+        path = '/sat/api/sales/returns/' + str(first['id'])
+        self.assertEqual(self.url_open(path).status_code, 403)
+        self.authenticate(self.manager.login, self.manager.login)
+        options = self.url_open('/sat/api/sales/options').json()
+        self.csrf, self.scope = options['csrf'], options['scope']
+        rows = self.url_open(path).json()['rows']
+        row = next(r for r in rows if r['productId'] == self.products[0].id)
+        data = {'key': str(uuid4()), 'orderId': first['id'], 'reason': 'Synthetic partial return',
+                'approveCredit': True, 'items': [{'rowKey': row['key'], 'good': 1, 'damaged': 1}]}
+        bad = dict(data, items=[{'rowKey': row['key'], 'good': 3, 'damaged': 1}])
+        self.assertEqual(self.post('return', bad).status_code, 400)
+        self.assertEqual(self.stock(), [(7, 7), (7, 7)])
+        result = self.success('return', data)
+        self.assertEqual(result['fulfillment'], 'partially returned')
+        self.assertEqual(result['credits'][0]['total'], 200)
+        self.assertEqual(result['credits'][0]['outstanding'], 200)
+        self.assertEqual(self.stock(), [(8, 8), (7, 7)])
+        self.assertEqual(self.success('return', data)['credits'], result['credits'])
+        self.assertEqual(self.post('return', dict(data, reason='Changed')).status_code, 409)
+        remaining = next(r for r in self.url_open(path).json()['rows'] if r['key'] == row['key'])
+        self.assertEqual(remaining['remaining'], 1)
+        credit = result['credits'][0]
+        refund = {'key': str(uuid4()), 'orderId': first['id'], 'creditId': credit['id'],
+                  'amount': '80', 'methodId': self.refund_method.id, 'reference': 'Synthetic refund', 'approved': True}
+        self.assertEqual(self.post('refund', dict(refund, amount='201')).status_code, 400)
+        result = self.success('refund', refund)
+        self.assertEqual(result['credits'][0]['outstanding'], 120)
+        self.assertEqual(self.success('refund', refund)['credits'][0]['outstanding'], 120)
+        self.assertEqual(self.post('refund', dict(refund, amount='81')).status_code, 409)
+        final = dict(refund, key=str(uuid4()), amount='120', reference='Synthetic final refund')
+        self.assertEqual(self.success('refund', final)['credits'][0]['outstanding'], 0)
+        last = dict(data, key=str(uuid4()), items=[{'rowKey': remaining['key'], 'good': 1, 'damaged': 0}])
+        self.assertEqual(len(self.success('return', last)['credits']), 2)
+        self.assertEqual(self.stock(), [(9, 9), (7, 7)])
+        payments = self.url_open('/sat/api/sales/payments/' + str(first['id'])).json()['rows']
+        self.assertEqual(len(payments), 3)
+        self.assertEqual(sum(p['amount'] for p in payments if p['direction'] == 'outbound'), 200)
+        self.env.invalidate_all()
+        self.assertEqual(self.env['account.move'].search_count([('sat_return_key', '=', data['key'])]), 1)
+        self.assertEqual(self.env['account.payment'].search_count([('sat_sale_key', '=', refund['key'])]), 1)
 
     def test_daily_sales_and_payment_history(self):
         self.login()
