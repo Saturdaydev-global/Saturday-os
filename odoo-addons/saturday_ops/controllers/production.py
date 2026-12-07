@@ -88,8 +88,13 @@ def batch_data(mo):
                           for m in mo.move_raw_ids if not m.scrap_id]}
 
 
-def failure(message, status, recorded=None):
-    data = {'error': message}
+def production_scope():
+    env = request.env
+    return hashlib.sha256(f'{env.cr.dbname}:{env.uid}:{env.company.id}'.encode()).hexdigest()
+
+
+def failure(message, status, recorded=None, **details):
+    data = {'error': message, **details}
     if recorded is not None:
         data['recorded'] = recorded
     return request.make_json_response(data, status=status,
@@ -102,7 +107,7 @@ class SaturdayProduction(http.Controller):
         require_production()
         env = request.env
         employees = env['hr.employee.public'].search([('company_id', '=', env.company.id)], order='name,id')
-        return json_response({'csrf': request.csrf_token(),
+        return json_response({'csrf': request.csrf_token(), 'scope': production_scope(),
                               'canRelease': env.user.has_group('mrp.group_mrp_manager'),
                               'companyId': env.company.id, 'userId': env.uid,
                               'employees': [{'id': e.id, 'name': e.name} for e in employees]})
@@ -128,7 +133,7 @@ class SaturdayProduction(http.Controller):
                               'count': env['mrp.production'].search_count(domain)})
 
     @http.route('/sat/api/production/record', type='http', auth='user', methods=['POST'], csrf=True)
-    def record(self, payload=None, **kwargs):
+    def record(self, payload=None, scope=None, **kwargs):
         require_production()
         try:
             data = json.loads(payload or '')
@@ -140,19 +145,21 @@ class SaturdayProduction(http.Controller):
         except (ValueError, TypeError, KeyError, AttributeError):
             return failure('Invalid production request.', 400)
         env = request.env
-        if data.get('companyId') != env.company.id or data.get('userId') != env.uid:
+        if (data.get('companyId') != env.company.id or data.get('userId') != env.uid
+                or (scope is not None and scope != production_scope())):
             return failure('Sign in to the original company and user before retrying.', 409)
+        receipt = {'requestKey': key, 'scope': production_scope()}
         orders = env['mrp.production']
         previous = orders.search([('company_id', '=', env.company.id),
                                   ('sat_production_key', '=', key)], limit=1)
         if previous:
             if previous.sat_production_hash != signature:
                 return failure('Request key already used with different data.', 409)
-            return json_response(batch_data(previous))
+            return json_response(dict(batch_data(previous), recorded=True, **receipt))
         try:
             with env.cr.savepoint():
                 mo = self._record(data, key, signature)
-                result = batch_data(mo)
+                result = dict(batch_data(mo), recorded=True, **receipt)
             return json_response(result)
         except AccessError:
             return failure('Manufacturing permission is required.', 403)
@@ -160,9 +167,9 @@ class SaturdayProduction(http.Controller):
             # Another session may have committed the same key. Preserve it for replay.
             return failure(exc.description, exc.code)
         except (BadRequest, NotFound) as exc:
-            return failure(exc.description, exc.code, recorded=False)
+            return failure(exc.description, exc.code, recorded=False, **receipt)
         except (UserError, ValidationError) as exc:
-            return failure(str(exc), 400, recorded=False)
+            return failure(str(exc), 400, recorded=False, **receipt)
         except IntegrityError as exc:
             if exc.diag.constraint_name and 'sat_request_unique' in exc.diag.constraint_name:
                 return failure('Request is already being recorded. Retry with the same request key.', 409)

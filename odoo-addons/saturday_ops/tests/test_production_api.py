@@ -53,6 +53,7 @@ class TestProductionApi(HttpCase):
         response = self.url_open('/sat/api/production/options')
         self.assertEqual(response.status_code, 200, response.text)
         self.current_user = user
+        self.scope = response.json()['scope']
         return response.json()['csrf']
 
     def entry(self, **changes):
@@ -64,7 +65,7 @@ class TestProductionApi(HttpCase):
         }, **changes)
 
     def record(self, csrf, data):
-        return self.url_open('/sat/api/production/record', data={'csrf_token': csrf, 'payload': json.dumps(data)})
+        return self.url_open('/sat/api/production/record', data={'csrf_token': csrf, 'payload': json.dumps(data), 'scope': self.scope})
 
     def release(self, csrf, batch_id, rejected=0, damaged=0):
         return self.url_open('/sat/api/production/release', data={
@@ -86,6 +87,8 @@ class TestProductionApi(HttpCase):
         response = self.record(csrf, data)
         self.assertEqual(response.status_code, 200, response.text)
         batch = response.json()
+        self.assertEqual((batch['requestKey'], batch['scope'], batch['recorded']),
+                         (data['requestKey'], self.scope, True))
         self.assertEqual(batch['saleable'], 0)
         self.assertEqual(batch['materials'][0]['quantity'], 1010)
         self.assertEqual(self.available(self.finished, self.hold), 975)
@@ -94,6 +97,8 @@ class TestProductionApi(HttpCase):
         retry = self.record(csrf, data)
         self.assertEqual(retry.status_code, 200, retry.text)
         self.assertEqual(retry.json()['id'], batch['id'])
+        self.assertEqual(retry.json()['requestKey'], data['requestKey'])
+        self.assertEqual(retry.json()['scope'], self.scope)
         self.assertEqual(self.record(csrf, dict(data, rejected=26)).status_code, 409)
         self.assertEqual(self.release(csrf, batch['id']).status_code, 403)
         csrf = self.login(self.manager)
@@ -120,6 +125,8 @@ class TestProductionApi(HttpCase):
         data = self.entry(materials={str(self.bom.bom_line_ids.id): 3000})
         response = self.record(csrf, data)
         self.assertEqual(response.status_code, 400, response.text)
+        self.assertEqual((response.json()['recorded'], response.json()['requestKey'], response.json()['scope']),
+                         (False, data['requestKey'], self.scope))
         self.env.invalidate_all()
         self.assertFalse(self.env['mrp.production'].search([('sat_production_key', '=', data['requestKey'])]))
         self.assertFalse(self.env['stock.lot'].search([('product_id', '=', self.finished.id)]))
