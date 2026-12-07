@@ -120,7 +120,10 @@ for _ in range(2):
 buying_company = env["res.company"].create({"name": "QA Buying Company", "currency_id": currency.id})
 buy = env(context=dict(env.context, allowed_company_ids=[buying_company.id]))
 buy_warehouse = buy["stock.warehouse"].search([("company_id", "=", buying_company.id)], limit=1)
-assert buy_warehouse
+if not buy_warehouse:
+    buy_warehouse = buy["stock.warehouse"].create({
+        "name": "QA Buying Warehouse", "code": "QBW", "company_id": buying_company.id,
+    })
 buy_warehouse.in_type_id.create_backorder = "ask"
 for login, groups in [
     ("qa_buying", "base.group_partner_manager,stock.group_stock_user,purchase.group_purchase_user,account.group_account_invoice"),
