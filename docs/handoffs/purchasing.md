@@ -78,3 +78,8 @@ Adds native draft utility bill creation from configured utility account, expense
 ## Supplier and purchase entry candidate
 
 React supplier search/create/edit (native contact ACL; company-specific edits only), multi-line LKR raw material purchase entry with native approval, native order/receipt history. Native partner and purchase identity keys protect replay; absolute edits compare previous values. New purchase refreshes receiving choices. Synthetic HTTP tests exercise create/edit, duplicate payload and history, native receipt creation, permissions and immutable metadata. Exact CI, end-to-end supplier/finance browser acceptance and upgrade rehearsal still required.
+
+
+### Full purchasing acceptance candidate
+
+Supplier bill filtering and manager-only native outbound payment-date report (in-process explicitly not confirmed bank settlement); receiving/purchase refresh propagates to bill choices. New isolated synthetic company and browser journey for supplier create/edit, PO, receipt, native vendor bill, partial/full payments, manager utility configuration, utility bill/payments and reports at desktop/mobile viewports. Exact CI required before merging. No client data.

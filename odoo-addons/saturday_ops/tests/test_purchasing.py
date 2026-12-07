@@ -659,7 +659,13 @@ class TestExpensesApi(HttpCase):
         self.assertEqual(len(history['payments']), 2)
         self.assertEqual(history['due'], values['due'])
         self.assertEqual(self.url_open('/sat/api/expenses/history?day=2026-12-01').status_code, 403)
+        self.assertEqual(self.url_open('/sat/api/expenses/payment-report?day=2026-12-02').status_code, 403)
         self.login(self.manager)
+        payments = self.url_open('/sat/api/expenses/payment-report?day=2026-12-02').json()['rows']
+        self.assertEqual({p['reference']: p['amount'] for p in payments},
+                         {'SYNTH-PAY-1': 300, 'SYNTH-PAY-2': 700})
+        self.assertEqual(self.url_open('/sat/api/expenses/payment-report?day=2026-12-03').json()['rows'], [])
+        self.assertEqual(self.url_open('/sat/api/expenses/payment-report?day=bad').status_code, 400)
         report = self.url_open('/sat/api/expenses/history?day=2026-12-01').json()
         self.assertIn(bill['id'], [row['id'] for row in report['rows']])
         self.authenticate(self.denied.login, self.denied.login)

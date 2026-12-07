@@ -169,7 +169,7 @@ export function Purchasing() {
         {!!data.warehouseId && data.canPurchase && <Suppliers key={`supplier-${data.warehouseId}`} warehouseId={data.warehouseId} onPurchase={()=>setPurchaseRefresh(n=>n+1)}/>}
         {!!data.warehouseId && data.canPurchase && <Receiving key={`receipt-${data.warehouseId}`} warehouseId={data.warehouseId} purchaseRefresh={purchaseRefresh} onReceived={()=>{setReportRefresh(n=>n+1);const params=new URLSearchParams({warehouse_id:String(data.warehouseId),page:String(page)});get<PurchasingResult>(`/sat/api/purchasing?${params}`).then(result=>{if(result.warehouseId===data.warehouseId){setData(current=>current?.warehouseId===result.warehouseId&&current.page===result.page?result:current);setCheckedAt(new Date().toLocaleTimeString('en-LK',{hour:'2-digit',minute:'2-digit'}));}}).catch(()=>{setData(undefined);setRefresh(n=>n+1);});}}/>}
         {!!data.warehouseId && <MaterialReport key={`report-${data.warehouseId}`} warehouseId={data.warehouseId} refresh={refresh + reportRefresh}/>}
-        {data.canPay && <Expenses canPurchase={data.canPurchase}/>}
+        {data.canPay && <Expenses canPurchase={data.canPurchase} purchasingRevision={purchaseRefresh+reportRefresh}/>}
         <section style={{display: 'flex', flexWrap: 'wrap', gap: 12, margin: '24px 0'}}>
           <ActionLink label="Manage materials" action="saturday_ops.action_raw_materials"/>
           <ActionLink label="Stock movements" action="saturday_ops.action_material_history"/>
