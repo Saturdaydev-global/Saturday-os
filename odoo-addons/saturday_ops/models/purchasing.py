@@ -22,6 +22,35 @@ class ProductTemplate(models.Model):
 class PurchaseOrder(models.Model):
     _inherit = 'purchase.order'
 
+    sat_purchase_key = fields.Char(copy=False, readonly=True, index=True)
+    sat_purchase_hash = fields.Char(copy=False, readonly=True)
+    _sat_purchase_key_unique = models.Constraint('UNIQUE(company_id, sat_purchase_key)', 'Purchase request already recorded.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if any({'sat_purchase_key', 'sat_purchase_hash'} & vals.keys() for vals in vals_list):
+            raise AccessError(_('Purchase request metadata is managed by Saturday OS.'))
+        return super().create([dict(vals, sat_purchase_key=False, sat_purchase_hash=False) for vals in vals_list])
+
+    def write(self, vals):
+        if {'sat_purchase_key', 'sat_purchase_hash'} & vals.keys():
+            raise AccessError(_('Purchase request metadata is immutable.'))
+        if 'company_id' in vals and any(r.sat_purchase_key and r.company_id.id != vals['company_id'] for r in self):
+            raise AccessError(_('A recorded purchase request cannot change company.'))
+        return super().write(vals)
+
+    @api.ondelete(at_uninstall=False)
+    def _sat_preserve_purchase_request(self):
+        if self.filtered('sat_purchase_key'):
+            raise UserError(_('Cancel a keyed record instead of deleting its request identity.'))
+
+    def _sat_bind_purchase_request(self, key, fingerprint):
+        self.ensure_one()
+        self.check_access('write')
+        if self.sat_purchase_key or not self.env.user.has_group('purchase.group_purchase_user'):
+            raise AccessError(_('Purchasing permission is required; request metadata is immutable.'))
+        return super().write({'sat_purchase_key': key, 'sat_purchase_hash': fingerprint})
+
     def button_confirm(self):
         for order in self:
             if (order.order_line.product_id.filtered('sat_raw_material')
@@ -292,3 +321,36 @@ class AccountPaymentRegister(models.TransientModel):
         payments = super()._init_payments(to_process, edit_mode=edit_mode)
         payments._sat_bind_vendor_intent(key, reference, fingerprint)
         return payments
+
+
+class ResPartner(models.Model):
+    _inherit = 'res.partner'
+
+    sat_supplier_key = fields.Char(copy=False, readonly=True, index=True)
+    sat_supplier_hash = fields.Char(copy=False, readonly=True)
+    _sat_supplier_key_unique = models.Constraint('UNIQUE(company_id, sat_supplier_key)', 'Supplier request already recorded.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if any({'sat_supplier_key', 'sat_supplier_hash'} & vals.keys() for vals in vals_list):
+            raise AccessError(_('Supplier request metadata is managed by Saturday OS.'))
+        return super().create([dict(vals, sat_supplier_key=False, sat_supplier_hash=False) for vals in vals_list])
+
+    def write(self, vals):
+        if {'sat_supplier_key', 'sat_supplier_hash'} & vals.keys():
+            raise AccessError(_('Supplier request metadata is immutable.'))
+        if 'company_id' in vals and any(r.sat_supplier_key and r.company_id.id != vals['company_id'] for r in self):
+            raise AccessError(_('A recorded supplier cannot change company.'))
+        return super().write(vals)
+
+    @api.ondelete(at_uninstall=False)
+    def _sat_preserve_supplier_request(self):
+        if self.filtered('sat_supplier_key'):
+            raise UserError(_('Archive this supplier instead of deleting its request identity.'))
+
+    def _sat_bind_supplier_request(self, key, fingerprint):
+        self.ensure_one()
+        self.check_access('write')
+        if self.sat_supplier_key or not self.env.user.has_group('purchase.group_purchase_user'):
+            raise AccessError(_('Purchasing permission is required; request metadata is immutable.'))
+        return super().write({'sat_supplier_key': key, 'sat_supplier_hash': fingerprint})
