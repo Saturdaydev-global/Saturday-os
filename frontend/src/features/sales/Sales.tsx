@@ -63,7 +63,7 @@ function ProductRow({item,catalog,warehouse,editable,onChange,remove,disabled}:{
   </fieldset>
 }
 
-interface PaymentRow {id:number;date:string;name:string;reference:string;amount:number;currency:string;method:string;journal:string;state:string;reconciled:boolean}
+interface PaymentRow {id:number;date:string;name:string;reference:string;amount:number;currency:string;method:string;journal:string;state:string;direction?:string;reconciled:boolean}
 function PaymentHistory({orderId,refresh}:{orderId:number;refresh:number}){
   const [page,setPage]=useState(1);
   const [result,setResult]=useState<{rows:PaymentRow[];more:boolean}>();
@@ -80,9 +80,64 @@ function PaymentHistory({orderId,refresh}:{orderId:number;refresh:number}){
     {error&&<p role="alert" className="error">{error}</p>}
     {!result&&!error&&<p role="status">Loading payments…</p>}
     {result&&<><div className="table-wrap"><table><thead><tr><th>Date / receipt</th><th>Reference</th><th>Method / journal</th><th>Payment amount</th><th>State</th></tr></thead>
-      <tbody>{result.rows.map(p=><tr key={p.id}><td>{p.date} / {p.name}</td><td>{p.reference||'—'}</td><td>{p.method} / {p.journal}</td><td>{p.currency} {p.amount.toFixed(2)}</td><td>{p.state.replaceAll('_',' ')} · {p.reconciled?'Reconciled':'Linked'}</td></tr>)}
+      <tbody>{result.rows.map(p=><tr key={p.id}><td>{p.date} / {p.name}</td><td>{p.reference||'—'}</td><td>{p.method} / {p.journal}</td><td>{p.direction==='outbound'?'Refund · ':''}{p.currency} {p.amount.toFixed(2)}</td><td>{p.state.replaceAll('_',' ')} · {p.reconciled?'Reconciled':'Linked'}</td></tr>)}
       {!result.rows.length&&<tr><td colSpan={5}>No linked payments.</td></tr>}</tbody></table></div>
       <div className="pagination"><button className="secondary" disabled={page===1} onClick={()=>setPage(n=>n-1)}>Previous payments</button><span>Page {page}</span><button className="secondary" disabled={!result.more} onClick={()=>setPage(n=>n+1)}>Next payments</button></div></>}
+  </section>
+}
+
+type ReturnRow={key:string;name:string;lot:string;remaining:number};
+function Returns({bill,options,blocked,start}:{bill:Bill;options:Options;blocked:boolean;start:(action:Action,data:Record<string,unknown>)=>void}){
+  const [rows,setRows]=useState<ReturnRow[]>();
+  const [error,setError]=useState('');
+  const [reason,setReason]=useState('');
+  const [approve,setApprove]=useState(false);
+  const [quantities,setQuantities]=useState<Record<string,{good:string;damaged:string}>>({});
+  const [creditId,setCreditId]=useState(0),[refund,setRefund]=useState(''),[method,setMethod]=useState(0),[reference,setReference]=useState(''),[authorized,setAuthorized]=useState(false);
+  const credits=bill.credits||[];
+  const credit=credits.find(c=>c.id===creditId);
+  const canReturn=['dispatched','partially returned'].includes(bill.fulfillment);
+  useEffect(()=>{
+    if(!canReturn)return;
+    const c=new AbortController();
+    get<{rows:ReturnRow[]}>(`/sat/api/sales/returns/${bill.id}`,c.signal).then(data=>{if(!c.signal.aborted)setRows(data.rows)})
+      .catch(e=>{if(!c.signal.aborted)setError(e.message)});
+    return()=>c.abort();
+  },[bill.id,canReturn]);
+  function change(key:string,field:'good'|'damaged',value:string){
+    setQuantities(old=>({...old,[key]:{good:old[key]?.good||'0',damaged:old[key]?.damaged||'0',[field]:value}}))
+  }
+  return <section>
+    {canReturn&&<details><summary>Return selected goods</summary>
+      {error&&<p className="error" role="alert">{error}</p>}
+      {!rows&&!error&&<p role="status">Loading delivered lots…</p>}
+      {rows&&<form onSubmit={e=>{
+        e.preventDefault();const items=rows.map(r=>({rowKey:r.key,good:Number(quantities[r.key]?.good||0),damaged:Number(quantities[r.key]?.damaged||0)})).filter(r=>r.good+r.damaged>0);
+        if(!items.length)return;
+        if(confirm('Record these physical returns, scrap damaged pieces and post credit at original prices?'))start('return',{orderId:bill.id,reason,approveCredit:approve,items});
+      }}><fieldset className="sales-payment" disabled={blocked}>
+        <label>Return reason<input required maxLength={120} value={reason} onChange={e=>setReason(e.target.value)}/></label>
+        {rows.map(r=><div key={r.key}><strong>{r.name} {r.lot&&'· '+r.lot} · {r.remaining} remaining</strong>
+          <label>Saleable returned pieces<input type="number" aria-label={'Saleable returned pieces '+r.name+' '+r.lot} min="0" max={r.remaining} step="1" value={quantities[r.key]?.good??'0'} onChange={e=>change(r.key,'good',e.target.value)}/></label>
+          <label>Damaged returned pieces<input type="number" aria-label={'Damaged returned pieces '+r.name+' '+r.lot} min="0" max={r.remaining} step="1" value={quantities[r.key]?.damaged??'0'} onChange={e=>change(r.key,'damaged',e.target.value)}/></label>
+        </div>)}
+        <label><input type="checkbox" required checked={approve} onChange={e=>setApprove(e.target.checked)}/> Confirm physical return and approve credit at original invoice prices</label>
+        <button type="submit" disabled={!rows.length}>Record selected return</button>
+      </fieldset></form>}
+    </details>}
+    {!!credits.length&&<section><h3>Credit notes</h3>
+      <div className="table-wrap"><table><thead><tr><th>Credit note</th><th>Total</th><th>Remaining credit</th></tr></thead><tbody>{credits.map(c=><tr key={c.id}><td>{c.name}</td><td>{lkr(c.total)}</td><td>{lkr(c.outstanding)}</td></tr>)}</tbody></table></div>
+      {credits.some(c=>c.outstanding>0)&&<form onSubmit={e=>{e.preventDefault();if(confirm('Record this authorized customer refund?'))start('refund',{orderId:bill.id,creditId,amount:refund,methodId:method,reference,approved:authorized})}}>
+      <fieldset className="sales-payment" disabled={blocked}>
+        <legend>Customer refund</legend>
+        <label>Credit note<select required value={creditId||''} onChange={e=>{setCreditId(+e.target.value);setRefund('')}}><option value="">Select credit note</option>{credits.filter(c=>c.outstanding>0).map(c=><option key={c.id} value={c.id}>{c.name} · {lkr(c.outstanding)}</option>)}</select></label>
+        <label>Refund amount (LKR)<input required type="number" min="0.01" step="0.01" max={credit?.outstanding} value={refund} onChange={e=>setRefund(e.target.value)}/></label>
+        <label>Refund method<select required value={method||''} onChange={e=>setMethod(+e.target.value)}><option value="">Select outbound payment method</option>{options.refundMethods?.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+        <label>Refund reference<input required maxLength={120} value={reference} onChange={e=>setReference(e.target.value)}/></label>
+        <label><input type="checkbox" required checked={authorized} onChange={e=>setAuthorized(e.target.checked)}/> Confirm refund is approved and payment has been arranged</label>
+        <button type="submit" disabled={!credit||!options.refundMethods?.length}>Record refund</button>
+      </fieldset></form>}
+    </section>}
   </section>
 }
 
@@ -257,7 +312,7 @@ export function Sales(){
         <a className="secondary" href={`/sat/api/sales/bill/${bill.id}`}>Open / print PDF</a>
         <a className="secondary" href={`/sat/api/sales/bill/${bill.id}?download=1`}>Download PDF</a>
         {bill.fulfillment==='reserved'&&<button className="secondary" disabled={blocked} onClick={()=>{if(confirm('Dispatch all reserved goods?'))start('dispatch',{orderId:bill.id})}}>Dispatch</button>}
-        {!['dispatched','cancelled','corrected','returned'].includes(bill.fulfillment)&&bill.paymentState==='not_paid'&&<button className="secondary" disabled={blocked} onClick={()=>{if(confirm('Cancel this order and reverse the unpaid invoice?'))start('cancel',{orderId:bill.id})}}>Cancel order</button>}
+        {!['dispatched','partially returned','cancelled','corrected','returned'].includes(bill.fulfillment)&&bill.paymentState==='not_paid'&&<button className="secondary" disabled={blocked} onClick={()=>{if(confirm('Cancel this order and reverse the unpaid invoice?'))start('cancel',{orderId:bill.id})}}>Cancel order</button>}
       </div>
       <iframe key={bill.id+":"+bill.outstanding+":"+bill.paymentState} title="Posted invoice" className="sales-pdf" src={`/sat/api/sales/bill/${bill.id}`}/>
       {!['cancelled','corrected','returned'].includes(bill.fulfillment)&&bill.outstanding>0&&<form onSubmit={e=>{e.preventDefault();start('payment',{orderId:bill.id,amount,methodId:method,reference})}}>
@@ -279,6 +334,7 @@ export function Sales(){
         <p className="small">Posts a full native credit note; money already paid remains customer credit. Does not issue a cash refund.</p>
         <button className="secondary" type="submit">Correct full order</button>
       </fieldset></form>}
+      {options?.canCorrect&&<Returns key={bill.id+':'+refresh} bill={bill} options={options} blocked={blocked} start={start}/>}
       <PaymentHistory key={bill.id} orderId={bill.id} refresh={refresh}/>
     </section>}
     <section className="sales-history"><h2>Sales history / daily report</h2>

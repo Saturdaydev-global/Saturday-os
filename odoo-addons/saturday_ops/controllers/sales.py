@@ -111,7 +111,7 @@ def invoice_for(order):
 
 
 def outgoing(order):
-    return order.picking_ids.filtered(lambda p: p.picking_type_code == 'outgoing')
+    return order.picking_ids.filtered(lambda p: p.picking_type_code == 'outgoing' and not p.return_id)
 
 
 def fully_reserved(order):
@@ -151,10 +151,17 @@ def summary(order):
         fulfillment = 'reserved'
     else:
         fulfillment = 'not fully reserved'
+    credits = invoice.reversal_move_ids.filtered(lambda m: m.move_type == 'out_refund' and m.state == 'posted')
+    credits.check_access('read')
     credit = order.sat_credit_note_id
     if credit:
         credit.check_access('read')
+    returned = sum(m.quantity for m in pickings.move_ids.returned_move_ids.filtered(lambda m: m.state == 'done'))
+    if not order.sat_correction_key and fulfillment == 'dispatched' and returned:
+        delivered = sum(m.quantity for m in pickings.move_ids.filtered(lambda m: m.state == 'done'))
+        fulfillment = 'returned' if returned == delivered else 'partially returned'
     return {
+        'credits': [{'id': c.id, 'name': c.name, 'total': c.amount_total, 'outstanding': c.amount_residual} for c in credits],
         'creditNote': credit.name if credit else None,
         'creditOutstanding': credit.amount_residual if credit else None,
         'id': order.id, 'number': order.name, 'customer': order.partner_id.name,
@@ -165,11 +172,11 @@ def summary(order):
     }
 
 
-def methods():
+def methods(direction='inbound'):
     return request.env['account.payment.method.line'].search([
         ('journal_id.company_id', '=', request.env.company.id),
         ('journal_id.type', 'in', ['cash', 'bank']),
-        ('payment_type', '=', 'inbound'), ('payment_account_id', '!=', False),
+        ('payment_type', '=', direction), ('payment_account_id', '!=', False),
         ('journal_id.currency_id', 'in', [False, request.env.company.currency_id.id]),
     ], order='id')
 
@@ -232,6 +239,7 @@ class SaturdaySales(http.Controller):
             'customers': [{'id': p.id, 'name': p.name} for p in partners[:50]],
             'moreCustomers': len(partners) > 50,
             'methods': [{'id': m.id, 'name': m.display_name} for m in methods()],
+            'refundMethods': [{'id': m.id, 'name': m.display_name} for m in methods('outbound')] if can_correct(env) else [],
         })
 
     @http.route('/sat/api/sales/products', type='http', auth='user', methods=['GET'])
@@ -286,18 +294,22 @@ class SaturdaySales(http.Controller):
     def payments(self, order_id, page='1'):
         env = require_sales()
         invoice = invoice_for(order_for(order_id))
+        documents = invoice | invoice.reversal_move_ids.filtered(lambda m: m.move_type == 'out_refund' and m.state == 'posted')
+        documents.check_access('read')
         try:
             offset = (positive(int(page)) - 1) * 25
         except (ValueError, TypeError):
             raise BadRequest('Invalid page.')
-        reconciled = invoice._get_reconciled_payments()
-        linked = invoice.matched_payment_ids | reconciled
+        reconciled = request.env['account.payment']
+        for document in documents:
+            reconciled |= document._get_reconciled_payments()
+        linked = documents.matched_payment_ids | reconciled
         payments = env['account.payment'].search(company_domain() + [('id', 'in', linked.ids)],
                                                  order='date desc,id desc', offset=offset, limit=26)
         return json_response({'rows': [
             {'id': p.id, 'date': str(p.date), 'name': p.name or '', 'reference': p.memo or '',
              'amount': p.amount, 'currency': p.currency_id.name, 'method': p.payment_method_line_id.name,
-             'journal': p.journal_id.name, 'state': p.state, 'reconciled': p in reconciled}
+             'journal': p.journal_id.name, 'state': p.state, 'direction': p.payment_type, 'reconciled': p in reconciled}
             for p in payments[:25]], 'more': len(payments) > 25})
 
     @http.route('/sat/api/sales/bill/<int:order_id>', type='http', auth='user', methods=['GET'])
@@ -589,3 +601,229 @@ class SaturdaySales(http.Controller):
             returned.button_validate()
             if returned.state != 'done':
                 raise UserError('Native stock return did not complete.')
+
+
+    def _return_rows(self, order):
+        pickings = outgoing(order)
+        if order.state != 'sale' or order.sat_correction_key or not pickings or any(p.state != 'done' for p in pickings):
+            raise Conflict('Select a dispatched order that has not been fully corrected.')
+        rows = {}
+        credited = {}
+        for move in pickings.move_ids.filtered(lambda m: m.state == 'done'):
+            if (move.product_uom != move.product_id.uom_id or move.product_id.tracking not in ('none', 'lot')
+                    or any(line.package_id or line.result_package_id or line.owner_id or
+                           line.product_uom_id != move.product_uom or
+                           (move.product_id.tracking == 'lot' and not line.lot_id) for line in move.move_line_ids)):
+                raise Conflict('This delivery uses specialized units, packages or owners. Review native transfers.')
+            for line in move.move_line_ids:
+                if line.quantity <= 0:
+                    continue
+                row_key = '%s:%s' % (move.id, line.lot_id.id or 0)
+                row = rows.setdefault(row_key, {'key': row_key, 'moveId': move.id,
+                    'productId': move.product_id.id, 'name': move.product_id.display_name,
+                    'lotId': line.lot_id.id or 0, 'lot': line.lot_id.name or '', 'remaining': 0})
+                row['remaining'] += line.quantity
+            for returned in move.returned_move_ids.filtered(lambda m: m.state != 'cancel'):
+                if returned.state != 'done' or returned.product_uom != move.product_uom:
+                    raise Conflict('A prior native return is still pending. Complete it first.')
+                for line in returned.move_line_ids:
+                    row_key = '%s:%s' % (move.id, line.lot_id.id or 0)
+                    if row_key not in rows or line.product_id != move.product_id or line.product_uom_id != move.product_uom:
+                        raise Conflict('Prior return does not match the original delivery lots.')
+                    rows[row_key]['remaining'] -= line.quantity
+                    credited[move.product_id.id] = credited.get(move.product_id.id, 0) + line.quantity
+        if any(row['remaining'] < 0 or not float(row['remaining']).is_integer() for row in rows.values()):
+            raise Conflict('Existing returns or units require native inventory reconciliation.')
+        invoice = invoice_for(order)
+        credits = invoice.reversal_move_ids.filtered(lambda m: m.state != 'cancel')
+        if any(c.state != 'posted' or c.move_type != 'out_refund' or not c.sat_return_key for c in credits):
+            raise Conflict('An existing accounting correction must be reviewed before returning goods.')
+        prior = {}
+        for line in credits.invoice_line_ids.filtered(lambda l: l.display_type == 'product'):
+            prior[line.product_id.id] = prior.get(line.product_id.id, 0) + line.quantity
+        if {k: v for k, v in prior.items() if v} != {k: v for k, v in credited.items() if v}:
+            raise Conflict('Native return quantities do not match previously credited quantities.')
+        return rows, credits
+
+    @http.route('/sat/api/sales/returns/<int:order_id>', type='http', auth='user', methods=['GET'])
+    def return_options(self, order_id):
+        env = require_sales()
+        if not can_correct(env):
+            raise Forbidden('Manager permission is required.')
+        rows, _ = self._return_rows(order_for(order_id))
+        return json_response({'rows': [r for r in rows.values() if r['remaining'] > 0]})
+
+    @http.route('/sat/api/sales/return', type='http', auth='user', methods=['POST'])
+    def return_goods(self, payload=None):
+        return mutation(self._return_goods, payload)
+
+    def _return_goods(self, data, key, fingerprint):
+        env = request.env
+        if not can_correct(env):
+            raise Forbidden('Sales, inventory and accounting manager permissions are required.')
+        order = order_for(data.get('orderId'))
+        lock(order)
+        invoice = invoice_for(order)
+        lock(invoice)
+        previous = env['account.move'].search(company_domain() + [('sat_return_key', '=', key)], limit=1)
+        if previous:
+            if previous.sat_return_hash != fingerprint or previous.reversed_entry_id != invoice or previous.state != 'posted':
+                raise Conflict('Request key already used with different data.')
+            return summary(order)
+        reason = label(data.get('reason'))
+        if data.get('approveCredit') is not True:
+            raise BadRequest('Confirm physical return and approval of credit at original invoice prices.')
+        pickings = outgoing(order)
+        for picking in pickings.sorted('id'):
+            lock(picking)
+        rows, credits = self._return_rows(order)
+        items = data.get('items')
+        if not isinstance(items, list) or not 1 <= len(items) <= 100:
+            raise BadRequest('Select returned quantities.')
+        quantities = {}
+        by_product = {}
+        for item in items:
+            if not isinstance(item, dict):
+                raise BadRequest('Invalid return line.')
+            row_key = item.get('rowKey')
+            if not isinstance(row_key, str) or row_key not in rows or row_key in quantities:
+                raise BadRequest('Select distinct original delivery rows.')
+            good, damaged = item.get('good'), item.get('damaged')
+            if (type(good) is not int or type(damaged) is not int or min(good, damaged) < 0
+                    or not 0 < good + damaged <= rows[row_key]['remaining']):
+                raise BadRequest('Return quantities exceed the remaining delivered pieces.')
+            quantities[row_key] = (good, damaged)
+            pid = rows[row_key]['productId']
+            by_product[pid] = by_product.get(pid, 0) + good + damaged
+        invoice_lines = invoice.invoice_line_ids.filtered(lambda l: l.display_type == 'product')
+        if (len(invoice_lines) != len(invoice_lines.product_id)
+                or not set(by_product) <= set(invoice_lines.product_id.ids)
+                or any(l.product_uom_id != l.product_id.uom_id for l in invoice_lines)):
+            raise Conflict('Invoice lines do not match original stock units.')
+        products = env['product.product'].browse(sorted(by_product))
+        products.check_access('read')
+        if products.try_lock_for_update() != products:
+            raise Conflict('Stock is being updated. Retry.')
+        location = order.warehouse_id.lot_stock_id
+        quants = env['stock.quant'].search(company_domain() + [
+            ('product_id', 'in', products.ids), ('location_id', 'child_of', location.id)], order='id')
+        if quants.try_lock_for_update() != quants:
+            raise Conflict('Stock is being updated. Retry.')
+        done = set()
+        for picking in pickings:
+            selected = {k: q for k, q in quantities.items() if rows[k]['moveId'] in picking.move_ids.ids}
+            if not selected:
+                continue
+            wizard = env['stock.return.picking'].create({'picking_id': picking.id})
+            for line in wizard.product_return_moves:
+                line.quantity = sum(sum(q) for k, q in selected.items() if rows[k]['moveId'] == line.move_id.id)
+            action = wizard.action_create_returns()
+            returned = env['stock.picking'].browse(action['res_id'])
+            if returned.return_id != picking or returned.location_dest_id != location:
+                raise UserError('Configure direct native returns to warehouse stock.')
+            for move in returned.move_ids:
+                matching = {k: q for k, q in selected.items() if rows[k]['moveId'] == move.origin_returned_move_id.id}
+                if not matching or move.product_id != move.origin_returned_move_id.product_id:
+                    raise UserError('Return move does not match original delivery.')
+                move.move_line_ids.unlink()
+                for k, q in matching.items():
+                    row = rows[k]
+                    env['stock.move.line'].create({
+                        'move_id': move.id, 'picking_id': returned.id, 'company_id': env.company.id,
+                        'product_id': move.product_id.id, 'product_uom_id': move.product_uom.id,
+                        'quantity': sum(q), 'lot_id': row['lotId'] or False,
+                        'location_id': returned.location_id.id, 'location_dest_id': location.id,
+                    })
+                    done.add(k)
+                if move.product_uom.compare(move.quantity, sum(sum(q) for q in matching.values())) != 0:
+                    raise UserError('Return quantities did not reconcile.')
+                move.picked = True
+            returned.button_validate()
+            if returned.state != 'done':
+                raise UserError('Native return did not complete.')
+            for k, (_, damaged) in selected.items():
+                if not damaged:
+                    continue
+                row = rows[k]
+                product = products.browse(row['productId'])
+                lot = env['stock.lot'].browse(row['lotId'])
+                available = env['stock.quant']._get_available_quantity(product, location, lot_id=lot, strict=True)
+                if product.uom_id.compare(available, damaged) < 0:
+                    raise UserError('Damaged return pieces are not available to scrap.')
+                scrap = env['stock.scrap'].create({
+                    'company_id': env.company.id, 'product_id': product.id, 'product_uom_id': product.uom_id.id,
+                    'scrap_qty': damaged, 'lot_id': lot.id or False, 'location_id': location.id,
+                    'origin': returned.name, 'should_replenish': False,
+                })
+                scrap.action_validate()
+                if scrap.state != 'done' or any(line.lot_id != lot for line in scrap.move_ids.move_line_ids):
+                    raise UserError('Damaged return did not reconcile to the delivered lot.')
+        if done != set(quantities):
+            raise UserError('Return did not cover all selected delivery rows.')
+        day = fields.Date.context_today(invoice.with_context(tz='Asia/Colombo'))
+        credit = invoice._reverse_moves([{'ref': 'Return of %s: %s' % (invoice.name, reason),
+            'date': day, 'invoice_date': day, 'invoice_date_due': day}], cancel=False)
+        changes = []
+        for line in credit.invoice_line_ids:
+            if line.display_type != 'product' or line.product_id.id not in by_product:
+                changes.append(Command.delete(line.id))
+            else:
+                changes.append(Command.update(line.id, {'quantity': by_product[line.product_id.id]}))
+        credit.write({'invoice_line_ids': changes})
+        credit._sat_set_return_request(key, fingerprint)
+        credit.action_post()
+        if (credit.state != 'posted' or credit.reversed_entry_id != invoice
+                or credit.move_type != 'out_refund'
+                or invoice.currency_id.compare_amounts(credit.amount_total + sum(credits.mapped('amount_total')), invoice.amount_total) > 0):
+            raise UserError('Native credit exceeds or does not match the original invoice.')
+        lines = (invoice.line_ids | credit.line_ids).filtered(
+            lambda line: line.account_id.account_type == 'asset_receivable' and not line.reconciled)
+        if invoice.amount_residual:
+            for account in lines.account_id:
+                matching = lines.filtered(lambda line: line.account_id == account)
+                if len(matching) > 1:
+                    matching.reconcile()
+        self._return_rows(order)
+        return summary(order)
+
+    @http.route('/sat/api/sales/refund', type='http', auth='user', methods=['POST'])
+    def refund(self, payload=None):
+        return mutation(self._refund, payload)
+
+    def _refund(self, data, key, fingerprint):
+        env = request.env
+        if not can_correct(env):
+            raise Forbidden('Sales, inventory and accounting manager permissions are required.')
+        order = order_for(data.get('orderId'))
+        lock(order)
+        invoice = invoice_for(order)
+        lock(invoice)
+        credit = find('account.move', data.get('creditId'), company_domain() + [
+            ('reversed_entry_id', '=', invoice.id), ('move_type', '=', 'out_refund'), ('state', '=', 'posted')])
+        lock(credit)
+        previous = existing(env['account.payment'], key, fingerprint)
+        if previous:
+            if previous not in (credit.matched_payment_ids | credit._get_reconciled_payments()) or previous.payment_type != 'outbound':
+                raise Conflict('Request key already used with different data.')
+            return summary(order)
+        amount = money(data.get('amount'))
+        reference = label(data.get('reference'))
+        if data.get('approved') is not True or credit.currency_id.compare_amounts(amount, credit.amount_residual) > 0:
+            raise BadRequest('Confirm authorized refund within the remaining credit balance.')
+        method = methods('outbound').filtered(lambda m: m.id == positive(data.get('methodId')))
+        if len(method) != 1:
+            raise BadRequest('Select a configured outbound payment method.')
+        balance = credit.amount_residual
+        wizard = env['account.payment.register'].with_context(
+            active_model='account.move', active_ids=credit.ids).create({
+                'journal_id': method.journal_id.id, 'payment_method_line_id': method.id,
+                'amount': amount, 'payment_difference_handling': 'open', 'communication': reference,
+            })
+        if not wizard.can_edit_wizard or method not in wizard.available_payment_method_line_ids:
+            raise UserError('Refund requires additional accounting configuration.')
+        payments = wizard._create_payments().with_env(env)
+        if (len(payments) != 1 or payments.currency_id != credit.currency_id or payments.payment_type != 'outbound'
+                or credit.currency_id.compare_amounts(credit.amount_residual, balance - amount) != 0):
+            raise UserError('Native refund did not reconcile.')
+        payments._sat_set_request(key, fingerprint)
+        return summary(order)

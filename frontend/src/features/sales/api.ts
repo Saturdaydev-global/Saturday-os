@@ -9,16 +9,18 @@ export interface Options {
   customers: Named[];
   moreCustomers: boolean;
   methods: Named[];
+  refundMethods: Named[];
 }
 export interface Variant extends Named {available:number; unit:string; price:number}
 export interface Variants {rows:Variant[]; more:boolean}
 export interface Bill {
   id:number; number:string; customer:string; date:string; fulfillment:string;
   creditNote?:string|null; creditOutstanding?:number|null;
+  credits?:{id:number;name:string;total:number;outstanding:number}[];
   invoiceId:number; invoice:string; total:number; outstanding:number; paymentState:string; currency:string;
 }
 export interface History {rows:Bill[]; more:boolean}
-export type Action = 'generate'|'dispatch'|'cancel'|'payment'|'correct';
+export type Action = 'generate'|'dispatch'|'cancel'|'payment'|'correct'|'return'|'refund';
 export interface Pending {action:Action; payload:Record<string,unknown>}
 
 export class MutationError extends Error {
