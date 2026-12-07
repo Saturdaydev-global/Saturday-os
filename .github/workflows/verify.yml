@@ -120,6 +120,20 @@ jobs:
           grep -q 'Committed factory journey passed' factory-journey.log
           docker compose run --rm -T -e SAT_QA_DISPOSABLE odoo odoo shell -d saturday --no-http < tests/qa/audit_factory.py 2>&1 | tee factory-audit.log
           grep -q 'Native factory audit passed' factory-audit.log
+      - name: Verify desktop and mobile production and sales operator journeys
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.browser_install.outcome == 'success' }}
+        env:
+          SAT_QA_DISPOSABLE: '1'
+          SAT_QA_PASSWORD: ci-only-independent-qa-password
+          SAT_QA_FACTORY_PREFIX: qa_operator
+          SAT_QA_FACTORY_FIXTURE: ${{ runner.temp }}/sat-qa-operator.json
+        run: |
+          set -euo pipefail
+          docker compose run --rm -T -e SAT_QA_DISPOSABLE -e SAT_QA_PASSWORD -e SAT_QA_FACTORY_PREFIX odoo odoo shell -d saturday --no-http < tests/qa/seed_factory.py > "$RUNNER_TEMP/sat-qa-operator-seed.log"
+          tail -n 1 "$RUNNER_TEMP/sat-qa-operator-seed.log" > "$SAT_QA_FACTORY_FIXTURE"
+          python -m json.tool "$SAT_QA_FACTORY_FIXTURE" >/dev/null
+          timeout --kill-after=15s 600s python tests/qa/test_operator_journeys.py 2>&1 | tee operator-journeys.log
+          grep -q 'Desktop and mobile operator journeys passed' operator-journeys.log
       - name: Verify committed independent sales sessions and PDF
         if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
         env:
@@ -175,6 +189,7 @@ jobs:
             employee-allocations.log
             factory-journey.log
             factory-audit.log
+            operator-journeys.log
             sales-audit.log
             purchasing-concurrency.log
             browser-evidence/
