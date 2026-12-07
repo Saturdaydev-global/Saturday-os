@@ -1,4 +1,5 @@
 import json
+from uuid import uuid4
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -392,6 +393,51 @@ class TestPurchasingApi(HttpCase):
         cls.worker = new_test_user(cls.env, login='sat_material_reader_test',
                                    groups='base.group_user,stock.group_stock_user')
         cls.other = new_test_user(cls.env, login='sat_material_denied_test', groups='base.group_user')
+
+    def test_supplier_profile_purchase_order_and_history(self):
+        self.env.ref('base.LKR').active = True
+        buyer = new_test_user(self.env, login='sat_supplier_buyer_test',
+                              groups='base.group_user,base.group_partner_manager,stock.group_stock_user,purchase.group_purchase_user')
+        self.authenticate(buyer.login, buyer.login)
+        options = self.url_open('/sat/api/purchasing/suppliers').json()
+        def post(action, data):
+            return self.url_open('/sat/api/purchasing/supplier-write/' + action, data={
+                'csrf_token': options['csrf'], 'scope': options['scope'], 'payload': json.dumps(data)})
+        data = {'requestKey': str(uuid4()), 'name': 'Synthetic purchasing supplier', 'phone': '0700000000', 'email': 'supplier@example.invalid'}
+        response = post('supplier', data)
+        self.assertEqual(response.status_code, 200, response.text)
+        supplier = response.json()['result']
+        self.assertEqual(post('supplier', data).json()['result']['id'], supplier['id'])
+        self.assertEqual(post('supplier', dict(data, name='Changed')).status_code, 409)
+        change = {'requestKey': str(uuid4()), 'supplierId': supplier['id'], 'name': supplier['name'],
+                  'phone': '0710000000', 'email': supplier['email'],
+                  'previous': {k: supplier[k] for k in ('name', 'phone', 'email')}}
+        self.assertEqual(post('edit', change).status_code, 200)
+        self.assertEqual(post('edit', change).json()['result']['phone'], '0710000000')
+        self.assertEqual(post('edit', dict(change, phone='0720000000')).status_code, 409)
+        order = {'requestKey': str(uuid4()), 'warehouseId': self.warehouse.id, 'supplierId': supplier['id'],
+                 'date': '2026-12-07', 'expected': '2026-12-08', 'reference': 'SYNTH-PO',
+                 'items': [{'productId': self.material.id, 'quantity': 10, 'price': '50.00'}]}
+        response = post('purchase', order)
+        self.assertEqual(response.status_code, 200, response.text)
+        purchase = response.json()['result']
+        self.assertEqual(purchase['state'], 'purchase')
+        self.assertEqual(purchase['currency'], 'LKR')
+        self.assertEqual(purchase['lines'][0]['quantity'], 10)
+        self.assertEqual(purchase['lines'][0]['unitPrice'], 50)
+        self.assertEqual(len(purchase['receipts']), 1)
+        self.assertEqual(post('purchase', order).json()['result']['id'], purchase['id'])
+        self.assertEqual(post('purchase', dict(order, reference='DIFFERENT')).status_code, 409)
+        self.assertEqual(post('purchase', dict(order, requestKey=str(uuid4()), items=[{'productId': self.material.id, 'quantity': 0, 'price': '50'}])).status_code, 400)
+        history = self.url_open('/sat/api/purchasing/supplier-history', params={'supplier_id': supplier['id']}).json()
+        self.assertEqual([o['id'] for o in history['orders']], [purchase['id']])
+        self.env.invalidate_all()
+        self.assertEqual(self.env['purchase.order'].search_count([('sat_purchase_key', '=', order['requestKey'])]), 1)
+        self.assertEqual(self.env['res.partner'].search_count([('sat_supplier_key', '=', data['requestKey'])]), 1)
+        with self.assertRaises(AccessError):
+            self.env['purchase.order'].browse(purchase['id']).write({'sat_purchase_key': 'changed'})
+        self.authenticate(self.worker.login, self.worker.login)
+        self.assertEqual(self.url_open('/sat/api/purchasing/suppliers').status_code, 403)
 
     def test_material_availability_and_roles(self):
         self.authenticate(self.worker.login, self.worker.login)

@@ -9,7 +9,7 @@ interface Receipt extends Named {
 }
 interface Options {csrf: string; scope: string; rows: Receipt[]; employees: Named[]; count: number; pageSize: number}
 
-export function Receiving({warehouseId, onReceived}: {warehouseId: number; onReceived: () => void}) {
+export function Receiving({warehouseId, onReceived,purchaseRefresh}: {warehouseId: number; onReceived: () => void;purchaseRefresh:number}) {
   const [options,setOptions]=useState<Options>();
   const [selected,setSelected]=useState<Receipt>();
   const [page,setPage]=useState(1);
@@ -50,7 +50,7 @@ export function Receiving({warehouseId, onReceived}: {warehouseId: number; onRec
       if(!c.signal.aborted)setOptions(data);
     }).catch(e=>{if(!c.signal.aborted)setError(e instanceof Error?e.message:'Could not load receipts.');});
     return()=>c.abort();
-  },[listUrl,refresh,warehouseId]);
+  },[listUrl,refresh,warehouseId,purchaseRefresh]);
 
   async function open(id:number) {
     if(writing.current||!options)return;

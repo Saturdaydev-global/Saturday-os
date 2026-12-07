@@ -64,3 +64,7 @@ PR #26 first run 47868865407 native suite passed, but independent browser test t
 ### December 7 follow-up — operator vendor bills and utilities
 
 Adds native draft utility bill creation from configured utility account, expense service product and purchase journal; manager account creation; posting after total/date review; purchase billing from received quantity snapshot; native voucher partial/full payment and replay; supplier/utility bill and payment history plus manager-only posted invoice-date report. Exact payload persisted locally before submission; no new ledger or client data. Native tax calculation retained. Supplier profile/PO creation and complete desktop/mobile finance acceptance remain. Pending exact CI.
+
+## Supplier and purchase entry candidate
+
+React supplier search/create/edit (native contact ACL; company-specific edits only), multi-line LKR raw material purchase entry with native approval, native order/receipt history. Native partner and purchase identity keys protect replay; absolute edits compare previous values. New purchase refreshes receiving choices. Synthetic HTTP tests exercise create/edit, duplicate payload and history, native receipt creation, permissions and immutable metadata. Exact CI, end-to-end supplier/finance browser acceptance and upgrade rehearsal still required.

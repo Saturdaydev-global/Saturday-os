@@ -3,14 +3,16 @@ import json
 import math
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
+from uuid import UUID
 
 from psycopg2 import IntegrityError
-from odoo import http
+from odoo import Command, http
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.http import request
-from werkzeug.exceptions import BadRequest, Forbidden, NotFound
+from werkzeug.exceptions import BadRequest, Conflict, Forbidden, NotFound
 
 from .operations import json_response, parse_positive, require_stock_access
+from .sales import label, money, positive
 
 
 class Purchasing(http.Controller):
@@ -262,3 +264,191 @@ class Purchasing(http.Controller):
             if exc.diag.constraint_name and 'sat_delivery_note_unique' in exc.diag.constraint_name:
                 return failure('This supplier delivery note already belongs to a receipt. Reopen that receipt.', 409)
             raise
+
+
+    def _supplier_domain(self):
+        return [('company_id', 'in', [False, request.env.company.id]), ('type', '=', 'contact'),
+                ('supplier_rank', '>', 0)]
+
+    def _supplier_row(self, partner):
+        return {'id': partner.id, 'name': partner.name, 'phone': partner.phone or '', 'email': partner.email or '',
+                'canEdit': partner.company_id == request.env.company and partner.has_access('write')}
+
+    def _purchase_row(self, order):
+        return {'id': order.id, 'name': order.name, 'supplier': order.partner_id.name,
+                'date': str(order.date_order), 'state': order.state, 'reference': order.partner_ref or '',
+                'currency': order.currency_id.name, 'total': order.amount_total, 'invoiceState': order.invoice_status,
+                'lines': [{'name': line.product_id.display_name, 'unit': line.product_uom_id.name,
+                           'quantity': line.product_qty, 'received': line.qty_received,
+                           'unitPrice': line.price_unit} for line in order.order_line if not line.display_type],
+                'receipts': [{'id': p.id, 'name': p.name, 'state': p.state} for p in order.picking_ids]}
+
+    @http.route('/sat/api/purchasing/suppliers', type='http', auth='user', methods=['GET'])
+    def suppliers(self, search='', page='1', material='', material_page='1'):
+        self._receipt_access()
+        env = request.env
+        limit = 50
+        offset = (parse_positive(page, 'page', maximum=10000) - 1) * limit
+        material_offset = (parse_positive(material_page, 'page', maximum=10000) - 1) * limit
+        partners = env['res.partner'].search(self._supplier_domain() + [('name', 'ilike', label(search, required=False))],
+                                              order='name,id', limit=limit + 1, offset=offset)
+        materials = env['product.product'].search([
+            ('company_id', 'in', [False, env.company.id]), ('sat_raw_material', '=', True),
+            ('is_storable', '=', True), ('purchase_ok', '=', True), ('name', 'ilike', label(material, required=False)),
+        ], order='name,id', limit=limit + 1, offset=material_offset)
+        return json_response({'csrf': request.csrf_token(), 'scope': self._receipt_scope(),
+                              'canCreate': env['res.partner'].has_access('create'),
+                              'suppliers': [self._supplier_row(p) for p in partners[:limit]],
+                              'moreSuppliers': len(partners) > limit,
+                              'materials': [{'id': p.id, 'name': p.display_name, 'unit': p.uom_id.name} for p in materials[:limit]],
+                              'moreMaterials': len(materials) > limit})
+
+    @http.route('/sat/api/purchasing/supplier-history', type='http', auth='user', methods=['GET'])
+    def supplier_history(self, supplier_id=None, page='1'):
+        self._receipt_access()
+        env = request.env
+        supplier = env['res.partner'].search(self._supplier_domain() + [
+            ('id', '=', parse_positive(supplier_id, 'supplier'))], limit=1)
+        if not supplier:
+            raise NotFound('Supplier not found.')
+        offset = (parse_positive(page, 'page', maximum=10000) - 1) * 25
+        orders = env['purchase.order'].search([
+            ('company_id', '=', env.company.id), ('partner_id', '=', supplier.id),
+        ], order='date_order desc,id desc', limit=26, offset=offset)
+        return json_response({'supplier': self._supplier_row(supplier),
+                              'orders': [self._purchase_row(o) for o in orders[:25]], 'more': len(orders) > 25})
+
+    @http.route('/sat/api/purchasing/supplier-write/<string:action>', type='http', auth='user', methods=['POST'], csrf=True)
+    def supplier_write(self, action, payload=None, scope=None):
+        self._receipt_access()
+        env = request.env
+        if scope != self._receipt_scope():
+            raise Forbidden('Sign in to the original company and user.')
+        if action not in ('supplier', 'edit', 'purchase'):
+            raise NotFound()
+        key = None
+        def failure(message, status, recorded=None):
+            result = {'error': message, 'scope': scope, 'requestKey': key}
+            if recorded is not None:
+                result['recorded'] = recorded
+            return request.make_json_response(result, status=status, headers=[('Cache-Control', 'no-store')])
+        try:
+            if not isinstance(payload, str) or len(payload) > 40000:
+                raise BadRequest('Invalid request.')
+            data = json.loads(payload)
+            if not isinstance(data, dict):
+                raise BadRequest('Invalid request.')
+            key = str(UUID(data['requestKey']))
+            fingerprint = hashlib.sha256(json.dumps([env.uid, data], sort_keys=True, allow_nan=False).encode()).hexdigest()
+            with env.cr.savepoint():
+                if action == 'supplier':
+                    result = self._create_supplier(data, key, fingerprint)
+                elif action == 'edit':
+                    result = self._edit_supplier(data)
+                else:
+                    result = self._create_purchase(data, key, fingerprint)
+            return json_response({'recorded': True, 'scope': scope, 'requestKey': key, 'result': result})
+        except AccessError:
+            return failure('Native purchasing/contact permission is required.', 403)
+        except Conflict as exc:
+            return failure(exc.description, 409)
+        except IntegrityError as exc:
+            if exc.diag.constraint_name and any(s in exc.diag.constraint_name for s in ('sat_supplier_key_unique', 'sat_purchase_key_unique')):
+                return failure('Request is being recorded. Retry the same key.', 409)
+            raise
+        except (BadRequest, NotFound) as exc:
+            return failure(exc.description, exc.code, False)
+        except (ValueError, TypeError, KeyError, UserError, ValidationError) as exc:
+            return failure(str(exc) if isinstance(exc, (UserError, ValidationError)) else 'Invalid request.', 400, False)
+
+    def _profile_values(self, data):
+        return {'name': label(data.get('name')), 'phone': label(data.get('phone', ''), maximum=80, required=False),
+                'email': label(data.get('email', ''), maximum=120, required=False)}
+
+    def _create_supplier(self, data, key, fingerprint):
+        env = request.env
+        model = env['res.partner'].with_context(active_test=False)
+        previous = model.search([('company_id', '=', env.company.id), ('sat_supplier_key', '=', key)], limit=1)
+        if previous:
+            if previous.sat_supplier_hash != fingerprint:
+                raise Conflict('Request key already used with different data.')
+            return self._supplier_row(previous)
+        partner = env['res.partner'].create(dict(self._profile_values(data), company_id=env.company.id,
+                                                 supplier_rank=1, type='contact'))
+        partner._sat_bind_supplier_request(key, fingerprint)
+        return self._supplier_row(partner)
+
+    def _edit_supplier(self, data):
+        env = request.env
+        partner = env['res.partner'].search(self._supplier_domain() + [
+            ('company_id', '=', env.company.id), ('id', '=', positive(data.get('supplierId')))], limit=1)
+        if not partner:
+            raise NotFound('Editable company supplier not found.')
+        partner.check_access('write')
+        if partner.try_lock_for_update() != partner:
+            raise Conflict('Supplier is being updated. Retry.')
+        partner.invalidate_recordset()
+        values = self._profile_values(data)
+        current = {k: partner[k] or '' for k in values}
+        if current == values:
+            return self._supplier_row(partner)
+        if data.get('previous') != current:
+            raise Conflict('Supplier details changed. Reopen the supplier before editing.')
+        partner.write(values)
+        return self._supplier_row(partner)
+
+    def _create_purchase(self, data, key, fingerprint):
+        env = request.env
+        orders = env['purchase.order']
+        previous = orders.search([('company_id', '=', env.company.id), ('sat_purchase_key', '=', key)], limit=1)
+        if previous:
+            if previous.sat_purchase_hash != fingerprint:
+                raise Conflict('Request key already used with different data.')
+            return self._purchase_row(previous)
+        warehouse = env['stock.warehouse'].search([
+            ('company_id', '=', env.company.id), ('id', '=', positive(data.get('warehouseId')))], limit=1)
+        supplier = env['res.partner'].search(self._supplier_domain() + [
+            ('id', '=', positive(data.get('supplierId')))], limit=1)
+        if not warehouse or not supplier:
+            raise NotFound('Warehouse or supplier not found.')
+        currency = env.ref('base.LKR')
+        if not currency.active:
+            raise BadRequest('Configure LKR in Management.')
+        local = ZoneInfo('Asia/Colombo')
+        try:
+            ordered = date.fromisoformat(data['date'])
+            planned = date.fromisoformat(data['expected'])
+            if ordered.isoformat() != data['date'] or planned.isoformat() != data['expected'] or planned < ordered:
+                raise ValueError()
+            ordered = datetime.combine(ordered, time.min, local).astimezone(timezone.utc).replace(tzinfo=None)
+            planned = datetime.combine(planned, time.min, local).astimezone(timezone.utc).replace(tzinfo=None)
+        except (ValueError, TypeError, KeyError, OverflowError):
+            raise BadRequest('Enter valid purchase and expected delivery dates.')
+        items = data.get('items')
+        if not isinstance(items, list) or not 1 <= len(items) <= 50:
+            raise BadRequest('Enter one to fifty purchase lines.')
+        lines = []
+        seen = set()
+        for item in items:
+            if not isinstance(item, dict):
+                raise BadRequest('Invalid purchase line.')
+            product = env['product.product'].search([
+                ('company_id', 'in', [False, env.company.id]), ('sat_raw_material', '=', True),
+                ('is_storable', '=', True), ('purchase_ok', '=', True),
+                ('id', '=', positive(item.get('productId')))], limit=1)
+            qty = item.get('quantity')
+            if (not product or product.id in seen or type(qty) not in (int, float) or not math.isfinite(qty)
+                    or not 0 < qty <= 1_000_000_000 or abs(product.uom_id.round(qty) - qty) > 1e-8):
+                raise BadRequest('Select distinct raw materials and valid quantities in their stock units.')
+            seen.add(product.id)
+            lines.append(Command.create({'product_id': product.id, 'product_qty': qty,
+                                         'product_uom_id': product.uom_id.id,
+                                         'price_unit': money(item.get('price'), allow_zero=True), 'date_planned': planned}))
+        order = orders.create({'company_id': env.company.id, 'partner_id': supplier.id, 'currency_id': currency.id,
+                               'picking_type_id': warehouse.in_type_id.id, 'date_order': ordered,
+                               'partner_ref': label(data.get('reference', ''), required=False), 'order_line': lines})
+        order._sat_bind_purchase_request(key, fingerprint)
+        order.button_confirm()
+        if order.state not in ('purchase', 'to approve'):
+            raise UserError('Purchase was not confirmed or submitted for native approval.')
+        return self._purchase_row(order)
