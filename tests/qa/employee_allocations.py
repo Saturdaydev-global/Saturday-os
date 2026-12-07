@@ -1,3 +1,5 @@
+import os
+import unittest
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from uuid import uuid4
@@ -7,20 +9,27 @@ from psycopg2.errors import SerializationFailure, UniqueViolation
 from odoo import api
 from odoo.addons.saturday_ops.models.employee_wages import EmployeeAdvance, EmployeeSettlement, EmployeeWage
 from odoo.exceptions import ValidationError
-from odoo.tests import TransactionCase, tagged
+if os.environ.get('SAT_QA_DISPOSABLE') != '1' or env.cr.dbname != 'saturday':
+    raise RuntimeError('Disposable QA database required')
+
+# Run after installation, outside the registry's module-loading lock.
+shell_registry = env.registry
+shell_company_id = env.company.id
+env.cr.rollback()
 
 
-@tagged('-at_install', 'post_install')
-class TestEmployeeAllocations(TransactionCase):
+class TestEmployeeAllocations(unittest.TestCase):
     def test_independent_committed_allocations(self):
         # HttpCase test cursors share a transaction. Use real, independent registry
         # cursors here and explicitly remove only the committed synthetic fixtures.
-        registry = self.registry
-        company_id = self.env.company.id
+        registry = shell_registry
+        company_id = shell_company_id
         context = {'allowed_company_ids': [company_id]}
         prefix = 'SAT-' + uuid4().hex
 
         def environment(cr):
+            cr.execute("SET LOCAL lock_timeout = '10s'")
+            cr.execute("SET LOCAL statement_timeout = '20s'")
             return api.Environment(cr, api.SUPERUSER_ID, context)
 
         with registry.cursor() as cr:
@@ -111,3 +120,9 @@ class TestEmployeeAllocations(TransactionCase):
             self.assertEqual(sum(records.mapped('paid_cents')), 8000)
             self.assertEqual(sum(records.mapped('deduction_cents')), 7000)
             self.assertEqual(sum(env['sat.employee.wage'].browse(wage_ids).mapped('outstanding_cents')), 35000)
+
+
+result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(TestEmployeeAllocations))
+if not result.wasSuccessful() or result.testsRun != 1:
+    raise SystemExit(1)
+print('Independent committed employee allocations passed')

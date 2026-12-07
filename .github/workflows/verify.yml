@@ -55,6 +55,13 @@ jobs:
           docker compose up -d --wait db
           docker compose run --rm odoo odoo -d saturday -i saturday_ops --without-demo=all --test-tags=/saturday_ops --workers=0 --max-cron-threads=0 --stop-after-init 2>&1 | tee odoo-tests.log
           grep -Eq '0 failed, 0 error\(s\) of [1-9][0-9]* tests' odoo-tests.log
+      - name: Verify independent committed employee allocations
+        env:
+          SAT_QA_DISPOSABLE: '1'
+        run: |
+          set -euo pipefail
+          timeout --kill-after=15s 180s docker compose run --rm -T -e SAT_QA_DISPOSABLE odoo odoo shell -d saturday --no-http < tests/qa/employee_allocations.py 2>&1 | tee employee-allocations.log
+          grep -q 'Independent committed employee allocations passed' employee-allocations.log
       - name: Seed disposable browser database
         id: seed
         run: |
@@ -129,6 +136,7 @@ jobs:
             odoo-tests.log
             independent-qa.log
             sales-concurrency.log
+            employee-allocations.log
             sales-audit.log
             browser-evidence/
           if-no-files-found: error
