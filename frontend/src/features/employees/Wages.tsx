@@ -104,6 +104,21 @@ export function Wages(){
     }catch(e){setError(e instanceof Error?e.message:'Record not confirmed.')}
     finally{submitting.current=false;setBusy(false);setIntentRevision(n=>n+1)}
   }
+  async function discardIntent(){
+    const status=intentStatus;if(!status?.intent||status.intent.state!=='pending'||!online||submitting.current)return;
+    if(!window.confirm('Discard this unsubmitted salary request? A confirmed native transaction will not be undone.'))return;
+    submitting.current=true;setBusy(true);setError('');
+    try{
+      const body=new URLSearchParams({csrf_token:status.csrf,account_scope:status.scope,request_key:status.intent.key});
+      const r=await fetch('/sat/api/employees/wages/intent/discard',{method:'POST',credentials:'same-origin',cache:'no-store',body});
+      if(!r.ok||r.redirected||!r.headers.get('content-type')?.includes('application/json'))throw Error('Discard not confirmed. Refresh saved requests.');
+      const result=await r.json() as {scope:string;intent:SalaryIntent};
+      if(result.scope!==status.scope||result.intent?.key!==status.intent.key)throw Error('Discard not confirmed.');
+      setMessage(result.intent.state==='done'?'Request was already confirmed; no transaction was undone.':'Unsubmitted request discarded.');
+      setReport(undefined);setRevision(n=>n+1);
+    }catch(e){setError(e instanceof Error?e.message:'Discard not confirmed.')}
+    finally{submitting.current=false;setBusy(false);setIntentRevision(n=>n+1)}
+  }
   const number=(name:string,label:string,required=false)=><label>{label}<input name={name} type="number" min="0" max="10000000" step="0.01" defaultValue={required?'':'0'} required={required}/></label>;
   return <div className="shell"><aside><div className="nav-title">Operations</div><a className="nav" href="/sat/">Stock finder</a><a className="nav" href="/sat/employees">Employees</a><a className="nav active" href="/sat/employees/wages" aria-current="page">Salary records</a><div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div></aside><main>
     <header><h1>Salary records</h1><button className="secondary" disabled={busy} onClick={()=>{setError('');setReport(undefined);setRevision(n=>n+1);setIntentRevision(n=>n+1)}}>Refresh</button></header>
@@ -111,7 +126,7 @@ export function Wages(){
     {error&&<p role="alert" className="error">{error}</p>}{message&&<p role="status">{message}</p>}
     {!online&&<p role="status">No connection. Salary changes are disabled.</p>}
     {online&&!intentStatus&&<p role="status">Checking saved salary requests…</p>}
-    {intentStatus?.intent?.state==='pending'&&<section><h2>Pending salary request</h2><p>{intentStatus.intent.employee} · {intentStatus.intent.action} · {intentStatus.intent.payload?.kind} · {intentStatus.intent.payload?.day||''} · {intentStatus.intent.payload?.reference||intentStatus.intent.payload?.payment_number||''}</p><p className="small">This request is saved securely on the server. Retry the same request before recording anything else.</p><button className="secondary" disabled={busy||!online} onClick={()=>void retryIntent()}>Retry saved salary request</button></section>}
+    {intentStatus?.intent?.state==='pending'&&<section><h2>Pending salary request</h2><p>{intentStatus.intent.employee} · {intentStatus.intent.action} · {intentStatus.intent.payload?.kind} · {intentStatus.intent.payload?.day||''} · {intentStatus.intent.payload?.reference||intentStatus.intent.payload?.payment_number||''}</p><p className="small">This request is saved securely on the server. Retry the same request before recording anything else.</p><button className="secondary" disabled={busy||!online} onClick={()=>void retryIntent()}>Retry saved salary request</button>{' '}<button className="secondary" disabled={busy||!online} onClick={()=>void discardIntent()}>Discard unsubmitted request</button></section>}
     {intentStatus?.intent?.state==='done'&&<p role="status">Last salary request confirmed: receipt #{intentStatus.intent.receiptId}.</p>}
     {intentStatus?.intent?.state==='rejected'&&<p role="status">Last salary request rejected: {intentStatus.intent.error}.</p>}
     {!report&&!error&&<p role="status">Loading salary records…</p>}{report?.employeesTruncated&&<p className="small">Search to find more employees.</p>}

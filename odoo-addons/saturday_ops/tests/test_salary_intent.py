@@ -53,3 +53,15 @@ class TestSalaryIntent(HttpCase):
         self.assertEqual(rejected['state'], 'rejected')
         self.assertIsNone(rejected['payload'])
         self.assertEqual(wage.gross_cents, 13075)
+        invalid_key = str(uuid4())
+        invalid = {**request, 'csrf_token': recovered['csrf'], 'request_key': invalid_key, 'day': 'invalid'}
+        self.assertEqual(self.url_open(url + '/stage', data=invalid).status_code, 200)
+        rejected = self.url_open(url + '/commit', data={**body, 'request_key': invalid_key}).json()['intent']
+        self.assertEqual(rejected['state'], 'rejected')
+        discard_key = str(uuid4())
+        new = {**request, 'csrf_token': recovered['csrf'], 'request_key': discard_key, 'day': '2024-02-02'}
+        self.assertEqual(self.url_open(url + '/stage', data=new).status_code, 200)
+        discarded = self.url_open(url + '/discard', data={**body, 'request_key': discard_key}).json()['intent']
+        self.assertEqual(discarded['state'], 'rejected')
+        self.assertEqual(self.url_open(url + '/commit', data={**body, 'request_key': discard_key}).json()['intent'], discarded)
+        self.assertEqual(env['sat.employee.wage'].search_count([('employee_id', '=', employee.id)]), 1)

@@ -15,7 +15,7 @@ FIELDS = {
     'record': {'kind', 'employee_id', 'day', 'reference', 'base', 'overtime_hours', 'overtime',
                'payment', 'deduction', 'wage_id', 'advance_id', 'advance', 'wage_day', 'advance_reference'},
     'correct': {'employee_id', 'kind', 'record_id', 'reference', 'reason', 'base', 'overtime', 'overtime_hours'},
-    'verify': {'employee_id', 'kind', 'record_id', 'payment_id', 'payment_number', 'additional_ids'},
+    'verify': {'employee_id', 'kind', 'record_id', 'payment_id', 'payment_number'},
 }
 
 
@@ -93,7 +93,12 @@ class SaturdaySalaryIntent(http.Controller):
             raise Forbidden('Salary and accounting access are required.')
         # Existing controller operations retain their native validation and transaction
         # savepoints. An unknown exception rolls back the receipt and any write together.
-        response = getattr(SaturdayWages(), action)(**intent.payload)
+        try:
+            with env.cr.savepoint():
+                response = getattr(SaturdayWages(), action)(**intent.payload)
+        except BadRequest as exc:
+            intent._finish('rejected', error=exc.description[:500])
+            return json_response({'scope': scope(), 'intent': serialize(intent)})
         data = json.loads(response.get_data(as_text=True))
         if response.status_code == 200 and type(data.get('id')) is int and data['id'] > 0:
             intent._finish('done', receipt_id=data['id'])
@@ -101,4 +106,17 @@ class SaturdaySalaryIntent(http.Controller):
             intent._finish('rejected', error=data['error'][:500])
         else:
             raise Conflict('Salary result not confirmed. Retry the same request.')
+        return json_response({'scope': scope(), 'intent': serialize(intent)})
+
+    @http.route('/sat/api/employees/wages/intent/discard', type='http', auth='user', methods=['POST'])
+    def discard(self, request_key=None, account_scope=None):
+        require_scope(account_scope)
+        model = request.env['sat.salary.intent']
+        intent = model.search(model._own_domain() + [('key', '=', key_value(request_key))], limit=1)
+        if not intent:
+            raise NotFound('Salary request not found.')
+        if not intent.try_lock_for_update():
+            raise Conflict('Salary request is being processed. Refresh before discarding.')
+        if intent.state == 'pending':
+            intent._finish('rejected', error='Unsubmitted request discarded by operator.')
         return json_response({'scope': scope(), 'intent': serialize(intent)})
