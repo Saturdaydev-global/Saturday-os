@@ -165,6 +165,11 @@ buy_service = buy["product.product"].create({
     "supplier_taxes_id": [Command.clear()],
 })
 buy_employee = buy["hr.employee"].create({"name": "QA Buying Receiver", "company_id": buying_company.id})
+attendance_user = new_test_user(env, login="qa_attendance",
+    groups="base.group_user,hr_attendance.group_hr_attendance_user", company_id=company.id)
+attendance_user.write({"password": password})
+for suffix in ("Desktop", "Mobile"):
+    env["hr.employee"].create({"name": "QA Attendance " + suffix, "company_id": company.id})
 env.cr.commit()
 print(json.dumps({
     "buying_warehouse": buy_warehouse.id, "buying_raw": buy_raw.id, "buying_service": buy_service.id,
