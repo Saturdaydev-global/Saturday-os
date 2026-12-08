@@ -252,6 +252,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path src-tauri/Cargo.toml --release --locked --test updater
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo tauri build --bundles nsis -- --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git diff --exit-code -- src-tauri/Cargo.lock
