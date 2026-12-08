@@ -108,14 +108,15 @@ class HRAcceptance(unittest.TestCase):
                 page.get_by_role("button", name="Save employee").click()
                 expect(page.get_by_role("row").filter(has_text=name + " revised")).to_be_visible()
                 page.get_by_role("button", name="Edit " + name + " revised").click()
-                page.get_by_label("Status", exact=True).last.select_option("false")
+                expect(page.get_by_role("heading", name="Edit employee")).to_be_visible()
+                page.get_by_role("combobox", name="Employment status", exact=True).select_option("false")
                 page.get_by_role("button", name="Save employee").click()
                 expect(row).to_have_count(0)
-                page.get_by_label("Status", exact=True).first.select_option("inactive")
+                page.get_by_role("combobox", name="Filter status", exact=True).select_option("inactive")
                 expect(page.get_by_role("row").filter(has_text=name + " revised")).to_be_visible()
                 self.screenshot(page, suffix, "directory")
                 page.get_by_role("button", name="Edit " + name + " revised").click()
-                page.get_by_label("Status", exact=True).last.select_option("true")
+                page.get_by_role("combobox", name="Employment status", exact=True).select_option("true")
                 page.get_by_role("button", name="Save employee").click()
                 expect(row).to_have_count(0)
 
@@ -147,6 +148,13 @@ class HRAcceptance(unittest.TestCase):
                 page.get_by_role("button", name="Save record").click()
                 expect(page.get_by_role("button", name="Retry saved salary request")).to_be_enabled()
                 self.assertEqual(self.report(context, f["employee"])["wages"], [])
+            except Exception:
+                if context.pages:
+                    try:
+                        context.pages[0].screenshot(path=str(self.evidence / f"hr-{suffix.lower()}-failure.png"), full_page=True)
+                    except Exception:
+                        pass
+                raise
             finally:
                 context.close()
 
@@ -166,6 +174,13 @@ class HRAcceptance(unittest.TestCase):
                 expect(page.get_by_role("alert")).to_be_visible()
                 expect(page.get_by_text("Last salary request confirmed:", exact=False)).to_be_visible()
                 self.assertEqual(len(self.report(context, f["employee"])["wages"]), 2)
+            except Exception:
+                if context.pages:
+                    try:
+                        context.pages[0].screenshot(path=str(self.evidence / f"hr-{suffix.lower()}-failure.png"), full_page=True)
+                    except Exception:
+                        pass
+                raise
             finally:
                 context.close()
 
@@ -247,6 +262,13 @@ class HRAcceptance(unittest.TestCase):
                 page.get_by_role("button", name="Refresh", exact=True).click()
                 expect(page.get_by_role("heading", name="Factory salary report")).to_have_count(0)
                 expect(page.get_by_role("alert")).to_be_visible()
+            except Exception:
+                if context.pages:
+                    try:
+                        context.pages[0].screenshot(path=str(self.evidence / f"hr-{suffix.lower()}-failure.png"), full_page=True)
+                    except Exception:
+                        pass
+                raise
             finally:
                 context.close()
 

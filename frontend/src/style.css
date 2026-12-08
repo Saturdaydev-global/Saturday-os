@@ -34,3 +34,6 @@ input[type=checkbox]{width:20px;height:20px;min-height:20px;accent-color:var(--c
  .operations-nav.expanded{display:flex;flex-direction:column;order:3;align-items:stretch}
  .operations-nav.expanded .nav{width:100%}
 }
+
+.mobile-stock-shortcut{display:none}
+@media(max-width:700px){.mobile-stock-shortcut{display:flex}.operations-nav.expanded .stock-nav-link{display:none}}

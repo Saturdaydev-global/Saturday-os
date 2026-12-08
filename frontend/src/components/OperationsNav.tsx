@@ -38,10 +38,11 @@ export function OperationsNav({active}:{active:Destination}){
   },[]);
   return <>
     <div className="nav-title">Operations</div>
+    {capabilities?.stock&&<a className={'nav mobile-stock-shortcut'+(active==='stock'?' active':'')} href="/sat/" aria-current={active==='stock'?'page':undefined}>Stock finder</a>}
     <button className="secondary mobile-nav-toggle" aria-controls="operations-nav" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>Menu</button>
     <nav id="operations-nav" className={'app-nav operations-nav'+(expanded?' expanded':'')} aria-label="Main navigation">
       {destinations.filter(d=>capabilities?.[d.key]||(!capabilities&&d.key===active)).map(d=>
-        <a key={d.key} href={d.href} className={active===d.key?'nav active':'nav'} aria-current={active===d.key?'page':undefined}>{d.name}</a>)}
+        <a key={d.key} href={d.href} className={'nav'+(active===d.key?' active':'')+(d.key==='stock'&&capabilities?.stock?' stock-nav-link':'')} aria-current={active===d.key?'page':undefined}>{d.name}</a>)}
       {capabilities&&<a className="nav" href="/odoo">Management ↗</a>}
     </nav>
   </>
