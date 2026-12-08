@@ -21,3 +21,7 @@
 ## Dec 8 specification candidate
 
 Reviewed main `485a8b7956bbcc3790541f30624ced5784ee63d5`, current React shell, styles and feature routes, relevant handoffs and issue #14/#15. [Operational interface specification](../design/operations-specification.md) covers all 19 requested modules and states, approved palette, proposed derived controls and responsive rules, role-aware landing reconciliation, source-review findings, exact frontend tasks and consolidated owner review. Gaps are explicitly labelled. No rendered screenshot inspection, application changes, or operator acceptance in this docs-only PR; actual visual verification and owner approval remain outstanding. No deployment.
+
+## Dec 8 integrated implementation candidate
+
+Actual main artifact 16146875601 and intermediate #48 artifact 16147413577 were downloaded and visually inspected. Implemented approved base colours, floating pill sidebar, improved disabled states and borders. Revised candidate includes role-authorized shared navigation, compact mobile menu, direct Stock Finder shortcut and accessible labelled scroll areas and forms. Provisional darker terracotta action shade #B34B29 for contrast, not new owner palette approval. Stock Finder remains default. Current integrated browser verification still required; exact rendered screenshots, owner feedback and client UAT remain gates. No release or deployment.
