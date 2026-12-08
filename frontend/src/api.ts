@@ -6,7 +6,7 @@ export interface StockResult {rows:StockRow[]; count:number; page:number; pageSi
 export async function get<T>(url:string, signal?:AbortSignal):Promise<T>{
   const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},signal});
   if(response.status===401 || response.redirected && new URL(response.url).pathname.startsWith('/web/login')) throw new Error('Session expired. Sign in again.');
-  if(response.status===403) throw new Error('You do not have permission to view inventory.');
+  if(response.status===403) throw new Error('You do not have permission to view this information.');
   if(!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw new Error('Could not load data. Check your connection or sign in again.');
   return response.json() as Promise<T>;
 }

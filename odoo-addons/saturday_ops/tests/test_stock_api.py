@@ -66,3 +66,32 @@ class TestStockApi(HttpCase):
     def test_no_inventory_permission(self):
         self.authenticate(self.other_user.login, self.other_user.login)
         self.assertEqual(self.stock_response([self.small]).status_code, 403)
+
+    def test_dashboard_native_stock_and_route_permissions(self):
+        raw = self.env['product.product'].create({
+            'name': 'AA Synthetic raw material', 'type': 'consu', 'is_storable': True,
+            'sat_raw_material': True, 'sale_ok': False, 'company_id': self.company.id,
+        })
+        self.env['stock.quant']._update_available_quantity(raw, self.warehouse.lot_stock_id, 8)
+        self.env['stock.quant']._update_reserved_quantity(raw, self.warehouse.lot_stock_id, 2)
+        foreign = self.env['res.company'].create({'name': 'Synthetic dashboard foreign company'})
+        self.env['product.product'].with_company(foreign).create({
+            'name': 'AA Foreign raw material', 'type': 'consu', 'is_storable': True,
+            'sat_raw_material': True, 'sale_ok': False, 'company_id': foreign.id,
+        })
+        self.authenticate(self.stock_user.login, self.stock_user.login)
+        response = self.url_open('/sat/api/dashboard')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('no-store', response.headers['Cache-Control'])
+        data = response.json()
+        self.assertEqual(data['metrics'], {})
+        self.assertEqual(data['materials']['warehouse'], self.warehouse.name)
+        row = next(row for row in data['materials']['rows'] if row['id'] == raw.id)
+        self.assertEqual(row['available'], 6)
+        self.assertNotIn('AA Foreign raw material', [row['name'] for row in data['materials']['rows']])
+        self.assertEqual(self.url_open('/sat/?view=dashboard').status_code, 200)
+        self.assertEqual(self.url_open('/sat/?view=sales').status_code, 403)
+        self.assertEqual(self.url_open('/sat/?production=1').status_code, 403)
+        self.authenticate(self.other_user.login, self.other_user.login)
+        self.assertEqual(self.url_open('/sat/api/dashboard').status_code, 403)
+        self.assertEqual(self.url_open('/sat/?view=dashboard').status_code, 403)

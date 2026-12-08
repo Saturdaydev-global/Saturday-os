@@ -2,6 +2,7 @@ import {useEffect,useState} from 'react';
 
 const destinations=[
   {key:'stock',href:'/sat/',name:'Stock finder'},
+  {key:'dashboard',href:'/sat/?view=dashboard',name:'Dashboard'},
   {key:'production',href:'/sat/?production=1',name:'Production'},
   {key:'sales',href:'/sat/?view=sales',name:'Sales & billing'},
   {key:'purchasing',href:'/sat/?area=purchasing',name:'Purchasing and expenses'},
