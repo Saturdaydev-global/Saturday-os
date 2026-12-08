@@ -6,8 +6,8 @@
 .sales-total strong{display:block;font-size:25px}
 .sales-total .sales-state{font-size:16px}
 .sales-total span{display:block}
-.sales-primary{background:#244632;color:white;border:1px solid #244632;border-radius:5px;padding:12px 22px;font-weight:600;cursor:pointer}
-.sales-primary:disabled{opacity:.5;cursor:default}
+.sales-primary{background:var(--color-action);color:var(--color-background);border:1px solid var(--color-action);border-radius:999px;min-height:44px;padding:12px 22px;font-weight:600;cursor:pointer}
+.sales-primary:disabled{background:#EFEFEB;color:var(--color-muted);border-color:var(--color-muted);cursor:default}
 .sales-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
 .sales-actions a{text-decoration:none}
 .sales-pdf{width:100%;height:65vh;border:1px solid #e0e5e0}

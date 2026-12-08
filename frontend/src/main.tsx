@@ -172,7 +172,7 @@ function App(){
  if(location.pathname==='/sat/employees/wages')return <Wages/>;
  if(location.pathname==='/sat/employees')return <Employees/>;
  if(params.has('production'))return <Production/>;
- if(params.get('area')==='purchasing')return <Purchasing/>;
+ if(params.get('area')==='purchasing')return <Purchasing {...environment}/>;
  if(params.get('view')==='sales')return <AppShell offline={!environment.online} active="sales"><Sales/></AppShell>;
  if(params.get('view')==='dashboard')return <AppShell offline={!environment.online} active="dashboard"><Dashboard {...environment}/></AppShell>;
  return <AppShell offline={!environment.online}><StockFinder {...environment}/></AppShell>;
