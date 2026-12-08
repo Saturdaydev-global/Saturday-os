@@ -88,6 +88,14 @@ class HRAcceptance(unittest.TestCase):
             try:
                 page = context.pages[0]
                 page.goto("/sat/employees/directory")
+                if mobile:
+                    page.get_by_role("button", name="Menu", exact=True).click()
+                nav = page.get_by_role("navigation", name="Main navigation")
+                expect(nav.get_by_role("link", name="Salary records")).to_be_visible()
+                expect(nav.get_by_role("link", name="Stock finder")).to_have_count(0)
+                expect(nav.get_by_role("link", name="Employee directory")).to_have_attribute("aria-current", "page")
+                if mobile:
+                    page.get_by_role("button", name="Menu", exact=True).click()
                 name = "QA Directory " + suffix
                 page.get_by_label("Search employee").fill(name)
                 page.get_by_role("button", name="New employee").click()
@@ -126,6 +134,11 @@ class HRAcceptance(unittest.TestCase):
 
                 page = open_salary(context)
                 select_worker(page)
+                context.set_offline(True)
+                expect(page.get_by_text("No connection. Salary changes are disabled.")).to_be_visible()
+                expect(page.get_by_role("heading", name="Recorded outstanding wages", exact=False)).to_have_count(0)
+                context.set_offline(False)
+                expect(page.get_by_role("heading", name="Recorded outstanding wages", exact=False)).to_be_visible()
                 page.get_by_label("Date", exact=True).fill("2024-03-02")
                 page.get_by_label("Approved daily wage (LKR)").fill("100.25")
                 page.get_by_label("Approved overtime hours").fill("2")
@@ -230,6 +243,10 @@ class HRAcceptance(unittest.TestCase):
                 expect(page.get_by_role("heading", name="Factory salary report")).to_be_visible()
                 self.screenshot(page, suffix, "factory-salary")
                 self.assertTrue(page.pdf().startswith(b"%PDF-"))
+                self.rpc(context, "/web/session/destroy", {})
+                page.get_by_role("button", name="Refresh", exact=True).click()
+                expect(page.get_by_role("heading", name="Factory salary report")).to_have_count(0)
+                expect(page.get_by_role("alert")).to_be_visible()
             finally:
                 context.close()
 

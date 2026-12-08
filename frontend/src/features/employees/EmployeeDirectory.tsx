@@ -1,3 +1,4 @@
+import {OperationsNav} from '../../components/OperationsNav';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 
 type Employee={id:number;name:string;active:boolean;revision:string};
@@ -43,7 +44,7 @@ export function EmployeeDirectory({online}:{online:boolean}){
     }catch(e){setError(e instanceof Error?e.message:'Save not confirmed.')}
     finally{submitting.current=false;setBusy(false)}
   }
-  return <div className="shell"><a className="skip-link" href="#main">Skip to content</a><aside><div className="nav-title">Operations</div><nav className="app-nav" aria-label="Operations"><a className="nav" href="/sat/">Stock finder</a><a className="nav" href="/sat/employees">Attendance</a><a className="nav active" aria-current="page" href="/sat/employees/directory">Employee directory</a><a className="nav" href="/sat/employees/wages">Salary records</a></nav><div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div></aside><main id="main" tabIndex={-1}>
+  return <div className="shell"><a className="skip-link" href="#main">Skip to content</a><aside><OperationsNav active="directory"/><div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div></aside><main id="main" tabIndex={-1}>
     <header><h1>Employee directory</h1><button className="secondary" disabled={busy||!!draft||!data||!online} onClick={()=>setDraft({name:'',active:true,key:crypto.randomUUID()})}>New employee</button></header>
     <section className="filters"><label>Search employee<input value={query} maxLength={100} disabled={busy||!!draft} onChange={e=>{setQuery(e.target.value);setPage(1)}}/></label><label>Status<select value={status} disabled={busy||!!draft} onChange={e=>{setStatus(e.target.value);setPage(1)}}><option value="active">Active</option><option value="inactive">Inactive</option><option value="all">All</option></select></label><button className="secondary" disabled={busy||!online} onClick={()=>setRevision(n=>n+1)}>Refresh</button></section>
     {!online&&<p role="status">No connection. Employee records cannot be changed offline.</p>}

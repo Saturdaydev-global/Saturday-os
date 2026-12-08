@@ -1,3 +1,4 @@
+import {OperationsNav} from '../../components/OperationsNav';
 import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {get, type Catalog, type Attribute, type Named, type StockResult} from '../../api';
 import {stockQuery} from '../../domain';
@@ -220,10 +221,8 @@ export function Production(){
   catch(e){setError(e instanceof Error?e.message:'Release not confirmed. Retry the same batch.')}
   finally{writing.current=false;setBusy(false)}
  }
- return <div className="shell"><aside><div className="nav-title">Operations</div>
-  <a className="nav" href="/sat/">Stock finder</a><a className="nav active" aria-current="page" href="/sat/?production=1">Production</a>
-  <a className="nav" href="/odoo">Management ↗</a><div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div>
- </aside><main><header><h1>Production</h1><button className="secondary" onClick={()=>setRefresh(n=>n+1)}>Refresh history</button></header>
+ return <div className="shell"><a className="skip-link" href="#main-content">Skip to content</a><aside><OperationsNav active="production"/><div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div>
+ </aside><main id="main-content" tabIndex={-1}><header><h1>Production</h1><button className="secondary" onClick={()=>setRefresh(n=>n+1)}>Refresh history</button></header>
  {error&&<p className="error" role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
  {intentError&&<p role="alert" className="error">{intentError}</p>}
  {pending&&<section><p>A previous {pending.kind==='material-transfer'?'material transfer':pending.kind==='damage'?'damage request':`entry for ${pending.produced} pieces on ${pending.date}`} is not confirmed. Retry the same request before entering another batch.</p>

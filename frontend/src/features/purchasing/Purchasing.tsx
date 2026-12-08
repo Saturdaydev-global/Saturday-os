@@ -1,3 +1,4 @@
+import {OperationsNav} from '../../components/OperationsNav';
 import React, {useEffect, useState} from 'react';
 import {get, type Named} from '../../api';
 import {formatQuantity} from '../../domain';
@@ -121,15 +122,10 @@ export function Purchasing() {
     setPage(1);
   }
 
-  return <div className="shell">
-    <aside>
-      <div className="nav-title">Operations</div>
-      {data?.canStock && <a className="nav" href="/sat/">Stock finder</a>}
-      <a className="nav active" href="/sat/?area=purchasing" aria-current="page">Purchasing and expenses</a>
-      <a className="nav" href="/odoo">Management ↗</a>
-      <div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div>
+  return <div className="shell"><a className="skip-link" href="#main-content">Skip to content</a>
+    <aside><OperationsNav active="purchasing"/><div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div>
     </aside>
-    <main>
+    <main id="main-content" tabIndex={-1}>
       <header>
         <h1>Purchasing and expenses</h1>
         <button className="secondary" onClick={() => {setData(undefined); setRefresh(n => n + 1)}}>Refresh</button>

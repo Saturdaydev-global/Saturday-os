@@ -1,3 +1,4 @@
+import {OperationsNav} from '../../components/OperationsNav';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 
 type Employee={id:number;name:string};
@@ -138,7 +139,7 @@ export function Wages(){
     finally{submitting.current=false;setBusy(false);setIntentRevision(n=>n+1)}
   }
   const number=(name:string,label:string,required=false)=><label>{label}<input name={name} type="number" min="0" max="10000000" step="0.01" defaultValue={required?'':'0'} required={required}/></label>;
-  return <div className="shell"><a className="skip-link" href="#main-content">Skip to content</a><aside><div className="nav-title">Operations</div><nav className="app-nav" aria-label="Main navigation"><a className="nav" href="/sat/">Stock finder</a><a className="nav" href="/sat/employees">Attendance</a><a className="nav" href="/sat/employees/directory">Employee directory</a><a className="nav active" href="/sat/employees/wages" aria-current="page">Salary records</a></nav><div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div></aside><main id="main-content" tabIndex={-1}>
+  return <div className="shell"><a className="skip-link" href="#main-content">Skip to content</a><aside><OperationsNav active="salary"/><div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div></aside><main id="main-content" tabIndex={-1}>
     <header><h1>Salary records</h1><button className="secondary" disabled={busy} onClick={()=>{setError('');setReport(undefined);setRevision(n=>n+1);setIntentRevision(n=>n+1)}}>Refresh</button></header>
     <section className="filters"><label>Search employee<input value={query} maxLength={100} disabled={busy} onChange={e=>{setReview(undefined);setQuery(e.target.value);setEmployee(0);setPage(1);setReport(undefined);setError('')}}/></label><label>Employee<select value={employee} disabled={busy||!report} onChange={e=>{setReview(undefined);setEmployee(Number(e.target.value));setPage(1);setReport(undefined);setError('')}}><option value={0}>All employees</option>{report?.employees.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label><label>Report from<input type="date" value={start} disabled={busy} onChange={e=>{setReport(undefined);setReview(undefined);setError('');setPage(1);setStart(e.target.value)}}/></label><label>Report to<input type="date" value={end} disabled={busy} onChange={e=>{setReport(undefined);setReview(undefined);setError('');setPage(1);setEnd(e.target.value)}}/></label></section>
     {error&&<p role="alert" className="error">{error} <a href="/web/login?redirect=/sat/employees/wages">Sign in</a></p>}{message&&<p role="status">{message}</p>}
