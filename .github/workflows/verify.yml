@@ -46,6 +46,11 @@ jobs:
       - name: Measure compressed frontend
         run: python deployment/bundle_size.py
       - run: python -m compileall -q odoo-addons deployment
+      - name: Validate production Compose configuration
+        env:
+          SATURDAY_IMAGE_DIGEST: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+          ODOO_CONFIG_PATH: /tmp/saturday-verify.conf
+        run: docker compose -f deployment/compose.yaml config --quiet
       - name: Build versioned image
         run: |
           version=$(node -p "require('./frontend/package.json').version")
@@ -84,13 +89,6 @@ jobs:
         env:
           SAT_QA_DISPOSABLE: '1'
         run: python -m deployment.browser_smoke
-      - name: Obtain independent QA suite if not yet merged
-        if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.browser_install.outcome == 'success' && hashFiles('tests/e2e/test_stock.py') == '' }}
-        uses: actions/checkout@v4
-        with:
-          ref: af04edd56d7120b00ebb77cb8bd73e7a389a47cf
-          path: .qa-source
-          persist-credentials: false
       - name: Run independent QA browser and API tests
         if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.browser_install.outcome == 'success' }}
         env:
@@ -99,16 +97,15 @@ jobs:
           SAT_QA_FIXTURE: ${{ runner.temp }}/sat-qa-fixture.json
         run: |
           set -euo pipefail
-          qa_root=.
-          if [ ! -f tests/e2e/test_stock.py ]; then qa_root=.qa-source; fi
-          test -s "$qa_root/tests/qa/seed_stock.py"
-          test -s "$qa_root/tests/e2e/test_stock.py"
-          docker compose run --rm -T -e SAT_QA_DISPOSABLE -e SAT_QA_PASSWORD odoo odoo shell -d saturday --no-http < "$qa_root/tests/qa/seed_stock.py" > "$RUNNER_TEMP/sat-qa-seed.log"
+          test -s "tests/qa/seed_stock.py"
+          test -s "tests/e2e/test_stock.py"
+          docker compose run --rm -T -e SAT_QA_DISPOSABLE -e SAT_QA_PASSWORD odoo odoo shell -d saturday --no-http < "tests/qa/seed_stock.py" > "$RUNNER_TEMP/sat-qa-seed.log"
           tail -n 1 "$RUNNER_TEMP/sat-qa-seed.log" > "$SAT_QA_FIXTURE"
           python -m json.tool "$SAT_QA_FIXTURE" >/dev/null
-          python -m unittest discover -s "$qa_root/tests/e2e" -p 'test_*.py' -v 2>&1 | tee independent-qa.log
+          python -m unittest discover -s "tests/e2e" -p 'test_*.py' -v 2>&1 | tee independent-qa.log
           grep -Eq '^Ran [1-9][0-9]* tests? in ' independent-qa.log
           grep -qx 'OK' independent-qa.log
+          if grep -Eq 'skipped|expected failure|unexpected success' independent-qa.log; then exit 1; fi
       - name: Verify committed integrated factory journey
         if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
         env:
@@ -256,6 +253,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git diff --exit-code -- src-tauri/Cargo.lock
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*.exe')
+          if ($installers.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
+          Write-Host "Installer bytes: $($installers[0].Length)"
+          if ($installers[0].Length -ge 15000000) { throw 'Installer exceeds 15 MB budget' }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-test-installer
@@ -307,6 +308,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git diff --exit-code -- src-tauri/Cargo.lock
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*.exe')
+          if ($installers.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
+          Write-Host "Installer bytes: $($installers[0].Length)"
+          if ($installers[0].Length -ge 15000000) { throw 'Installer exceeds 15 MB budget' }
           python ../deployment/update_manifest.py
       - uses: actions/upload-artifact@v4
         with:
@@ -318,6 +323,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
     needs: [checks, windows, signed-windows]
     environment: release
+    concurrency:
+      group: saturday-release-publication
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -353,9 +361,11 @@ jobs:
           test "$(docker image inspect saturday-operations:local --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker tag saturday-operations:local "$image:$version"
+          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           docker push "$image:$version"
           digest=$(docker image inspect "$image:$version" --format '{{index .RepoDigests 0}}')
           test -n "$digest"
           printf '%s\n' "$digest" > release-output/image-digest.txt
           (cd release-output && sha256sum * > SHA256SUMS)
+          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Saturday OS $version" --notes "Verified commit: $GITHUB_SHA. Review acceptance, installer and digest before publishing or deploying." release-output/*
