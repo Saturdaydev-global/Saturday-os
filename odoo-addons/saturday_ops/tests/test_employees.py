@@ -36,8 +36,13 @@ class TestEmployeeApi(HttpCase):
         self.assertEqual(self.url_open('/sat/api/employees/attendance', data={**body, 'scope': '0' * 64}).status_code, 403)
         attendance_id = first.json()['id']
         self.assertEqual(self.url_open('/sat/api/employees/attendance', data=body).json()['id'], attendance_id)
-        conflicting = self.url_open('/sat/api/employees/attendance', data={**body, 'request_key': str(uuid4())})
+        conflict_key = str(uuid4())
+        conflicting = self.url_open('/sat/api/employees/attendance', data={**body, 'request_key': conflict_key})
         self.assertEqual(conflicting.status_code, 409)
+        self.assertTrue(conflicting.json()['rejected'])
+        self.assertEqual(conflicting.json()['scope'], data['scope'])
+        self.assertEqual(conflicting.json()['requestKey'], conflict_key)
+        self.assertEqual(conflicting.json()['employeeId'], self.employee.id)
         departure = {**body, 'action': 'departure', 'attendance_id': attendance_id}
         finished = self.url_open('/sat/api/employees/attendance', data=departure)
         self.assertEqual(finished.status_code, 200, finished.text)

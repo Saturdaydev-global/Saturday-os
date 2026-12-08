@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {storageKey,loadIntent,executeIntent,confirmedReceipt} from '../frontend/src/features/employees/intent.ts';
+import {storageKey,loadIntent,executeIntent,confirmedReceipt,rejectedArrival} from '../frontend/src/features/employees/intent.ts';
 
 function storage(){
  const values=new Map();
@@ -29,4 +29,14 @@ test('attendance validates receipts and fails closed on malformed local state',(
  assert.equal(confirmedReceipt({...receipt,departure:'2026-12-08T03:00:00Z'},scope,{...entry,attendance:12}),true);
  const s=storage();s.setItem(storageKey(scope),'{}');
  assert.throws(()=>loadIntent(s,scope));
+});
+
+test('only a scoped definite arrival rejection resolves a saved arrival',async()=>{
+ const s=storage(),receipt={scope,requestKey:entry.key,employeeId:7,rejected:true,error:'Already recorded'};
+ assert.equal(rejectedArrival(receipt,scope,entry),'Already recorded');
+ assert.equal(rejectedArrival(receipt,other,entry),undefined);
+ assert.equal(rejectedArrival({...receipt,requestKey:'other'},scope,entry),undefined);
+ assert.equal(rejectedArrival(receipt,scope,{...entry,attendance:12}),undefined);
+ await executeIntent(s,scope,entry,async()=>{assert.ok(rejectedArrival(receipt,scope,entry))},()=>{});
+ assert.equal(loadIntent(s,scope),undefined);
 });

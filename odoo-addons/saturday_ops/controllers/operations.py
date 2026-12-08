@@ -54,6 +54,24 @@ class SaturdayOperations(http.Controller):
         return request.make_response(file.read_text(encoding='utf-8'), headers=[
             ('Content-Type', 'application/javascript'), ('Cache-Control', 'no-cache')])
 
+    @http.route('/sat/api/navigation', type='http', auth='user', methods=['GET'])
+    def navigation(self):
+        user = request.env.user
+        if not user.has_group('base.group_user'):
+            raise Forbidden('Internal user access is required.')
+        stock = user.has_group('stock.group_stock_user')
+        finance = user.has_group('account.group_account_invoice')
+        attendance = user.has_group('hr_attendance.group_hr_attendance_user')
+        hr = user.has_group('hr.group_hr_manager')
+        return json_response({
+            'stock': stock,
+            'production': stock and user.has_group('mrp.group_mrp_user'),
+            'sales': stock and finance and user.has_group('sales_team.group_sale_salesman'),
+            'purchasing': stock or finance,
+            'attendance': attendance, 'directory': hr, 'salary': hr,
+            'attendanceHistory': attendance and hr,
+        })
+
     @http.route('/sat/api/catalog', type='http', auth='user', methods=['GET'])
     def catalog(self):
         require_stock_access()

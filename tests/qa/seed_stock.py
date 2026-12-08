@@ -170,8 +170,44 @@ attendance_user = new_test_user(env, login="qa_attendance",
 attendance_user.write({"password": password})
 for suffix in ("Desktop", "Mobile"):
     env["hr.employee"].create({"name": "QA Attendance " + suffix, "company_id": company.id})
+hr_company = env["res.company"].create({"name": "QA HR Company", "currency_id": currency.id})
+hr = env(context=dict(env.context, allowed_company_ids=[hr_company.id]))
+def hr_account(code, kind, reconcile=False):
+    return hr["account.account"].create({
+        "name": "QA HR " + code, "code": code, "account_type": kind,
+        "reconcile": reconcile, "company_ids": [Command.set(hr_company.ids)],
+    })
+hr_payable = hr_account("210000", "liability_payable", True)
+hr_cash_account = hr_account("100000", "asset_cash")
+hr_cash = hr["account.journal"].create({
+    "name": "QA HR Cash", "code": "QHC", "type": "cash", "company_id": hr_company.id,
+    "default_account_id": hr_cash_account.id,
+})
+hr_cash.outbound_payment_method_line_ids.payment_account_id = hr_cash_account
+hr_fixtures = {}
+for suffix in ("Desktop", "Mobile"):
+    user = new_test_user(hr, login="qa_hr_" + suffix.lower(), company_id=hr_company.id,
+        groups="base.group_user,hr.group_hr_manager,hr_attendance.group_hr_attendance_user,account.group_account_manager,account.group_account_readonly")
+    user.write({"password": password})
+    contact = hr["res.partner"].create({"name": "QA HR Contact " + suffix, "company_id": hr_company.id,
+        "property_account_payable_id": hr_payable.id})
+    worker = hr["hr.employee"].create({"name": "QA Salary " + suffix, "company_id": hr_company.id,
+        "work_contact_id": contact.id})
+    hr["hr.attendance"].create({"employee_id": worker.id, "check_in": "2024-03-02 02:30:00",
+        "check_out": "2024-03-02 10:30:00"})
+    payment_records = hr["account.payment"].create([{
+        "partner_id": contact.id, "partner_type": "supplier", "payment_type": "outbound",
+        "journal_id": hr_cash.id, "amount": amount, "date": day,
+    } for amount, day in ((25.25, "2024-03-01"), (70.0, "2024-03-10"))])
+    payment_records.action_post()
+    assert all(p.state == "paid" and p.move_id.state == "posted" and p.name for p in payment_records)
+    advance_payment, salary_payment = payment_records
+    hr_fixtures[suffix] = {"employee": worker.id, "advance_number": advance_payment.name,
+        "salary_number": salary_payment.name, "salary_payment": salary_payment.id,
+        "salary_move": salary_payment.move_id.id, "journal": hr_cash.id, "company": hr_company.id}
 env.cr.commit()
 print(json.dumps({
+    "hr": hr_fixtures,
     "buying_warehouse": buy_warehouse.id, "buying_raw": buy_raw.id, "buying_service": buy_service.id,
     "buying_employee": buy_employee.id, "buying_journal": buy_purchase.id, "buying_method": buy_method.id,
     "receipts": receipt_ids, "receiver": employee.id, "receiving_raw": raw.id,

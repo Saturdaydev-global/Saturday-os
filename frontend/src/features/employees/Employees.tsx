@@ -1,5 +1,6 @@
+import {OperationsNav} from '../../components/OperationsNav';
 import {useEffect, useRef, useState} from 'react';
-import {confirmedReceipt,executeIntent,loadIntent,storageKey,type AttendanceIntent} from './intent';
+import {confirmedReceipt,rejectedArrival,executeIntent,loadIntent,storageKey,type AttendanceIntent} from './intent';
 
 type Employee = {id:number; name:string; openId:number|null};
 type Attendance = {id:number; employeeId:number; name:string; arrival:string; departure:string|null; hours:number};
@@ -22,6 +23,7 @@ export function Employees(){
   const [online,setOnline]=useState(navigator.onLine);
   const submitting=useRef(false);
   useEffect(()=>{
+    if(!online)return;
     const controller=new AbortController();
     setData(undefined);
     setError('');
@@ -35,7 +37,7 @@ export function Employees(){
       .then(result=>{if(!controller.signal.aborted)setData(result)})
       .catch(e=>{if(!controller.signal.aborted)setError(e.message)});
     return ()=>controller.abort();
-  },[query,day,page,revision]);
+  },[query,day,page,revision,online]);
   const scope=data?.scope;
   useEffect(()=>{
     const update=()=>setOnline(navigator.onLine);
@@ -60,6 +62,7 @@ export function Employees(){
   async function mark(entry:AttendanceIntent){
     if(!data||!intentReady||!navigator.onLine||!navigator.locks||submitting.current)return;
     const activeScope=data.scope;
+    let rejection:string|undefined;
     submitting.current=true;setBusy(true);setError('');setMessage('');
     try{
       await navigator.locks.request(storageKey(activeScope),async()=>{
@@ -68,29 +71,36 @@ export function Employees(){
             const body=new URLSearchParams({csrf_token:data.csrf,employee_id:String(entry.employee),action:entry.attendance===null?'arrival':'departure',request_key:entry.key,scope:activeScope});
             if(entry.attendance!==null)body.set('attendance_id',String(entry.attendance));
             const response=await fetch('/sat/api/employees/attendance',{method:'POST',credentials:'same-origin',cache:'no-store',body});
-            if(response.redirected||!response.ok||!response.headers.get('content-type')?.includes('application/json')||!confirmedReceipt(await response.json(),activeScope,entry))
-              throw Error('Attendance not confirmed. Reconnect or sign in, then retry the saved request. If rejected again, contact Management.');
+            if(response.redirected||!response.headers.get('content-type')?.includes('application/json'))
+              throw Error('Attendance not confirmed. Reconnect or sign in, then retry the saved request.');
+            const result:unknown=await response.json();
+            if(response.status===409){
+              rejection=rejectedArrival(result,activeScope,entry);
+              if(rejection)return;
+            }
+            if(!response.ok||!confirmedReceipt(result,activeScope,entry))
+              throw Error('Attendance not confirmed. Reconnect or sign in, then retry the saved request.');
           },()=>setPending(entry));
-          setMessage(entry.attendance===null?'Arrival recorded.':'Departure recorded.');
+          setMessage(rejection?'Attendance not recorded: '+rejection:entry.attendance===null?'Arrival recorded.':'Departure recorded.');
         }finally{setPending(loadIntent(localStorage,activeScope))}
       });
       setData(undefined);setRevision(n=>n+1);
     }catch(e){setError(e instanceof Error?e.message:'Attendance not confirmed.')}
     finally{submitting.current=false;setBusy(false)}
   }
-  return <div className="shell"><aside><div className="nav-title">Operations</div><a className="nav" href="/sat/">Stock finder</a><a className="nav active" aria-current="page" href="/sat/employees">Employees</a>{data?.canRecordWages&&<a className="nav" href="/sat/employees/wages">Salary records</a>}<a className="nav" href="/odoo">Management ↗</a><div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div></aside><main>
+  return <div className="shell"><a className="skip-link" href="#main-content">Skip to content</a><aside><OperationsNav active="attendance"/><div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div></aside><main id="main-content" tabIndex={-1}>
     <header><h1>Employees</h1><button className="secondary" disabled={busy} onClick={()=>{setData(undefined);setRevision(n=>n+1)}}>Refresh</button></header>
     <section className="filters"><label>Search employee<input maxLength={100} value={query} disabled={busy} onChange={e=>{setData(undefined);setQuery(e.target.value);setPage(1)}}/></label><label>Attendance date<input type="date" value={day||data?.day||''} disabled={busy} onChange={e=>{setData(undefined);setDay(e.target.value)}}/></label></section>
-    {error&&<p role="alert" className="error">{error}</p>}{message&&<p role="status">{message}</p>}
+    {error&&<p role="alert" className="error">{error} <a href="/web/login?redirect=/sat/employees">Sign in</a></p>}{message&&<p role="status">{message}</p>}
     {!online&&<p role="status">No connection. Attendance cannot be recorded offline.</p>}
     {intentError&&<p role="alert" className="error">{intentError}</p>}
     {pending&&<section><p role="status">Unconfirmed {pending.attendance===null?'arrival':'departure'}. Retry this request before entering another.</p><button className="secondary" disabled={busy||!online||!intentReady} onClick={()=>void mark(pending)}>Retry attendance</button></section>}
-    {!data&&!error&&<p role="status">Loading employees…</p>}
-    {data&&<><div className="list-header"><h2>Mark attendance</h2>{data.canManageEmployees&&<a href="/odoo">Manage employee records ↗</a>}</div>
-    <div className="table-wrap"><table><thead><tr><th>Employee</th><th>Status now</th><th>Action</th></tr></thead><tbody>{data.rows.map(e=><tr key={e.id}><td>{e.name}</td><td>{e.openId?'Present':'Not checked in'}</td><td><button className="secondary" disabled={busy||!online||!intentReady||!!pending} onClick={()=>void mark({employee:e.id,attendance:e.openId,key:crypto.randomUUID()})} aria-label={(e.openId?'Record departure for ':'Record arrival for ')+e.name}>{e.openId?'Departure':'Arrival'}</button></td></tr>)}{!data.rows.length&&<tr><td colSpan={3}>No employees found.</td></tr>}</tbody></table></div>
+    {online&&!data&&!error&&<p role="status">Loading employees…</p>}
+    {data&&<><div className="list-header"><h2>Mark attendance</h2>{data.canRecordWages&&<a href="/sat/employees/directory">Manage employee records</a>}</div>
+    <div className="table-wrap" role="region" tabIndex={0} aria-label="Mark attendance table"><table aria-label="Mark attendance"><thead><tr><th>Employee</th><th>Status now</th><th>Action</th></tr></thead><tbody>{data.rows.map(e=><tr key={e.id}><td>{e.name}</td><td>{e.openId?'Present':'Not checked in'}</td><td><button className="secondary" disabled={busy||!online||!intentReady||!!pending} onClick={()=>void mark({employee:e.id,attendance:e.openId,key:crypto.randomUUID()})} aria-label={(e.openId?'Record departure for ':'Record arrival for ')+e.name}>{e.openId?'Departure':'Arrival'}</button></td></tr>)}{!data.rows.length&&<tr><td colSpan={3}>No employees found.</td></tr>}</tbody></table></div>
     <div className="pagination"><button className="secondary" disabled={busy||page===1} onClick={()=>{setData(undefined);setPage(p=>p-1)}}>Previous</button><span>Page {page}</span><button className="secondary" disabled={busy||page*50>=data.count} onClick={()=>{setData(undefined);setPage(p=>p+1)}}>Next</button></div>
     <div className="list-header"><h2>Attendance history — {data.day}</h2></div>
-    <div className="table-wrap"><table><thead><tr><th>Employee</th><th>Arrival</th><th>Departure</th><th>Worked hours</th></tr></thead><tbody>{data.history.map(a=><tr key={a.id}><td>{a.name}</td><td>{formatTime(a.arrival)}</td><td>{formatTime(a.departure)}</td><td>{a.departure?a.hours.toFixed(2):'—'}</td></tr>)}{!data.history.length&&<tr><td colSpan={4}>No attendance for this date and page.</td></tr>}</tbody></table></div>
+    <div className="table-wrap" role="region" tabIndex={0} aria-label="Attendance history table"><table aria-label="Attendance history"><thead><tr><th>Employee</th><th>Arrival</th><th>Departure</th><th>Worked hours</th></tr></thead><tbody>{data.history.map(a=><tr key={a.id}><td>{a.name}</td><td>{formatTime(a.arrival)}</td><td>{formatTime(a.departure)}</td><td>{a.departure?a.hours.toFixed(2):'—'}</td></tr>)}{!data.history.length&&<tr><td colSpan={4}>No attendance for this date and page.</td></tr>}</tbody></table></div>
     {data.historyTruncated&&<p role="status">Showing the latest 500 attendance records. Narrow the employee search.</p>}</>}
     <p className="small">Arrival and departure are recorded at the current time. History uses Sri Lanka time.</p>
   </main></div>

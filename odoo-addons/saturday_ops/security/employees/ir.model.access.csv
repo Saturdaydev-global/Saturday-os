@@ -4,3 +4,5 @@ access_sat_employee_advance_manager,Salary advance,model_sat_employee_advance,hr
 access_sat_employee_settlement_manager,Salary settlement,model_sat_employee_settlement,hr.group_hr_manager,1,1,1,0
 access_sat_employee_correction_manager,Salary correction,model_sat_employee_correction,hr.group_hr_manager,1,0,1,0
 access_sat_employee_payment_match_manager,Salary payment verification,model_sat_employee_payment_match,hr.group_hr_manager,1,0,1,0
+access_sat_attendance_correction_manager,Attendance correction,model_sat_attendance_correction,hr.group_hr_manager,1,0,1,0
+access_sat_salary_intent_manager,Salary request envelope,model_sat_salary_intent,hr.group_hr_manager,1,1,1,0

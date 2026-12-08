@@ -65,6 +65,8 @@ jobs:
           set -euo pipefail
           timeout --kill-after=15s 180s docker compose run --rm -T -e SAT_QA_DISPOSABLE odoo odoo shell -d saturday --no-http < tests/qa/employee_allocations.py 2>&1 | tee employee-allocations.log
           grep -q 'Independent committed employee allocations passed' employee-allocations.log
+          timeout --kill-after=15s 180s docker compose run --rm -T -e SAT_QA_DISPOSABLE odoo odoo shell -d saturday --no-http < tests/qa/hr_integrity.py 2>&1 | tee hr-integrity.log
+          grep -q 'Independent committed HR integrity passed' hr-integrity.log
       - name: Seed disposable browser database
         if: ${{ !cancelled() && steps.native.outcome == 'success' }}
         id: seed
@@ -198,6 +200,7 @@ jobs:
             independent-qa.log
             sales-concurrency.log
             employee-allocations.log
+            hr-integrity.log
             factory-journey.log
             factory-audit.log
             operator-journeys.log

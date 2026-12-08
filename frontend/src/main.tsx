@@ -4,6 +4,8 @@ import {Production} from './features/production/Production';
 import {Sales} from './features/sales/Sales';
 import {Purchasing} from './features/purchasing/Purchasing';
 import {Employees} from './features/employees/Employees';
+import {EmployeeDirectory} from './features/employees/EmployeeDirectory';
+import {AttendanceHistory} from './features/employees/AttendanceHistory';
 import {Wages} from './features/employees/Wages';
 import {isOnline,subscribeToConnection} from './connection';
 import {createRoot} from 'react-dom/client';
@@ -137,7 +139,7 @@ function StockFinder({online,visible,generation}: Environment){
  {active&&!attributesReady&&!error&&<p role="status">Loading filters…</p>}
  {loading&&<p role="status">Checking stock…</p>}
  {current?.status==='expired'&&<p role="status">Stock check expired. Refresh to check current stock.</p>}
- {result&&<><div className="table-wrap"><table><thead><tr><th>Product</th>{attributes.map(a=><th key={a.id}>{a.name}</th>)}<th className="number">On hand</th><th className="number">Reserved</th><th className="number">Available</th></tr></thead><tbody>{result.rows.map(r=><tr key={r.id}><td>{r.sku||r.name}</td>{attributes.map(a=><td key={a.id}>{r.attributes.find(v=>v.id===a.id)?.value||'—'}</td>)}<td className="number">{formatQuantity(r.onHand)}</td><td className="number">{formatQuantity(r.reserved)}</td><td className="number available">{formatQuantity(r.available)} {r.unit}</td></tr>)}{!result.rows.length&&<tr><td colSpan={4+attributes.length}>No matching products.</td></tr>}</tbody></table></div><div className="pagination"><button className="secondary" disabled={page===1} onClick={()=>{setCheck(undefined);setPage(p=>p-1)}}>Previous</button><span>Page {page}</span><button className="secondary" disabled={page*result.pageSize>=result.count} onClick={()=>{setCheck(undefined);setPage(p=>p+1)}}>Next</button></div></>}
+ {result&&<><div className="table-wrap" role="region" aria-label="Stock results table" tabIndex={0}><table aria-label="Stock results"><thead><tr><th>Product</th>{attributes.map(a=><th key={a.id}>{a.name}</th>)}<th className="number">On hand</th><th className="number">Reserved</th><th className="number">Available</th></tr></thead><tbody>{result.rows.map(r=><tr key={r.id}><td>{r.sku||r.name}</td>{attributes.map(a=><td key={a.id}>{r.attributes.find(v=>v.id===a.id)?.value||'—'}</td>)}<td className="number">{formatQuantity(r.onHand)}</td><td className="number">{formatQuantity(r.reserved)}</td><td className="number available">{formatQuantity(r.available)} {r.unit}</td></tr>)}{!result.rows.length&&<tr><td colSpan={4+attributes.length}>No matching products.</td></tr>}</tbody></table></div><div className="pagination"><button className="secondary" disabled={page===1} onClick={()=>{setCheck(undefined);setPage(p=>p-1)}}>Previous</button><span>Page {page}</span><button className="secondary" disabled={page*result.pageSize>=result.count} onClick={()=>{setCheck(undefined);setPage(p=>p+1)}}>Next</button></div></>}
  <p className="small footnote">Results expire after 30 seconds. Checking stock does not reserve it.</p></>}
  </>
 }
@@ -163,6 +165,8 @@ function App(){
   };
  },[]);
  const params=new URLSearchParams(location.search);
+ if(location.pathname==='/sat/employees/directory')return <EmployeeDirectory online={environment.online}/>;
+ if(location.pathname==='/sat/employees/attendance-history')return <AttendanceHistory online={environment.online}/>;
  if(location.pathname==='/sat/employees/wages')return <Wages/>;
  if(location.pathname==='/sat/employees')return <Employees/>;
  if(params.has('production'))return <Production/>;

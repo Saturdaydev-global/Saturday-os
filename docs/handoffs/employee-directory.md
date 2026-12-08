@@ -1,0 +1,3 @@
+# Employee directory — December 8 candidate
+
+Native hr.employee directory for HR managers; company-scoped active/inactive search, name edits and archive/reactivation. No private contact or salary fields exposed. Creation UUID is unique per company and immutable after creation; same-form retry is supported, not browser restart recovery. Native attendance must be closed before archive; native concurrent archive/arrival race and real operator journey still need verification. Directory is reachable through Salary records. Attendance and salary history remain separate native workflows. No wage policy or statutory assumptions. New HTTP regression covers role denial, foreign company, replay, name edit, archive and reactivation. Full CI pending.

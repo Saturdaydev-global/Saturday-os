@@ -87,3 +87,41 @@ class TestEmployeePaymentMatch(TransactionCase):
         self.assertEqual(evidence.payment_id, payment)
         self.assertEqual(corrections._correct('advance', advance.id, 'VOID',
                                               'Full reversal posted in native Accounting'), audit)
+
+    def test_grouped_native_payment_exact_sum_and_reversal(self):
+        manager = self.env(user=self.manager)
+        wages = manager['sat.employee.wage'].create([
+            {'employee_id': self.employee.id, 'day': date, 'base_cents': 10000}
+            for date in ('2024-01-01', '2024-01-02', '2024-01-03')])
+        records = manager['sat.employee.settlement'].create([
+            {'wage_id': wage.id, 'day': '2024-01-05', 'reference': f'GROUP-{i}', 'paid_cents': paid}
+            for i, (wage, paid) in enumerate(zip(wages, (3000, 5000, 2000)))])
+        payment = self.env['account.payment'].create({
+            'partner_id': self.contact.id, 'partner_type': 'supplier', 'payment_type': 'outbound',
+            'journal_id': self.cash.id, 'amount': 80, 'date': '2024-01-05'})
+        payment.action_post()
+        self.assertEqual(payment.state, 'paid')
+        model = manager['sat.employee.payment.match']
+        first, second, third = records
+        for extra in ([], [third.id], [second.id, third.id], [first.id]):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                model._match('settlement', first.id, payment.id, extra)
+        evidence = model._match('settlement', first.id, payment.id, [second.id])
+        self.assertEqual(evidence._settlements(), first | second)
+        self.assertEqual(model._match('settlement', second.id, payment.id, [first.id]), evidence)
+        self.assertEqual(second._payment_matches(), evidence)
+        evidence._check_payment(second, payment)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            model._match('settlement', first.id, payment.id, [third.id])
+        corrections = manager['sat.employee.correction']
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            corrections._correct('settlement', second.id, 'GROUP-EARLY', 'Not reversed')
+        reversal = payment.move_id._reverse_moves([{'date': payment.date}], cancel=True)
+        corrected = corrections._correct('settlement', second.id, 'GROUP-VOID', 'Full native reversal')
+        self.assertEqual(corrected.native_reversal_id, reversal)
+        self.assertTrue(first.voided)
+        self.assertTrue(second.voided)
+        self.assertFalse(third.voided)
+        self.assertEqual(wages[0].outstanding_cents, 10000)
+        self.assertEqual(wages[1].outstanding_cents, 10000)
+        self.assertEqual(corrections._correct('settlement', second.id, 'GROUP-VOID', 'Full native reversal'), corrected)

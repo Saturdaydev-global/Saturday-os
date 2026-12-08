@@ -40,3 +40,10 @@ export function confirmedReceipt(value:unknown,scope:string,entry:AttendanceInte
     &&typeof receipt.id==='number'&&Number.isSafeInteger(receipt.id)&&receipt.id>0
     &&(entry.attendance===null||(receipt.id===entry.attendance&&typeof receipt.departure==='string'&&!!receipt.departure));
 }
+
+export function rejectedArrival(value:unknown,scope:string,entry:AttendanceIntent):string|undefined {
+  if(entry.attendance!==null||typeof value!=='object'||value===null)return;
+  const receipt=value as Record<string,unknown>;
+  if(receipt.scope===scope&&receipt.requestKey===entry.key&&receipt.employeeId===entry.employee
+    &&receipt.rejected===true&&typeof receipt.error==='string'&&receipt.error.length>0)return receipt.error;
+}
