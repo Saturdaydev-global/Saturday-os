@@ -9,7 +9,7 @@ from werkzeug.exceptions import BadRequest, Forbidden, NotFound
 
 from .operations import APP, json_response, parse_positive
 from ..models.employee_wages import business_today
-from ..models.employee_adjustments import target_record
+from ..models.employee_adjustments import payment_matches, target_record
 
 
 def require_salary():
@@ -40,22 +40,23 @@ def wage_row(wage):
 
 
 def accounting_status(record):
+    matches = payment_matches(record)
     if record.voided:
-        if not record.payment_match_ids:
+        if not matches:
             return 'voided'
         if not request.env.user.has_group('account.group_account_readonly'):
             return 'voided (linked)'
         try:
-            record.payment_match_ids._reversal_evidence()
+            matches._reversal_evidence()
         except (ValidationError, AccessError):
             return 'voided (review)'
         return 'voided (accounting reversed)'
-    if not record.payment_match_ids:
+    if not matches:
         return 'unverified'
     if not request.env.user.has_group('account.group_account_readonly'):
         return 'linked'
     try:
-        record.payment_match_ids._check_payment(record, record.payment_match_ids.payment_id)
+        matches._check_payment(record, matches.payment_id)
     except (ValidationError, AccessError):
         return 'review'
     return 'verified'
@@ -68,10 +69,13 @@ def advance_row(advance):
 
 
 def settlement_row(line):
+    matches = payment_matches(line)
     return {'id': line.id, 'day': str(line.day), 'wageDay': str(line.wage_id.day),
             'reference': line.reference, 'paid': line.paid_cents, 'deduction': line.deduction_cents,
             'advance': line.advance_id.reference or None, 'voided': line.voided,
-            'accounting': accounting_status(line) if line.paid_cents or line.voided else 'not applicable'}
+            'accounting': accounting_status(line) if line.paid_cents or line.voided else 'not applicable',
+            'allocationCount': len(matches._settlements()) if matches else 0,
+            'paymentNumber': matches.payment_id.name if matches and request.env.user.has_group('account.group_account_readonly') else None}
 
 
 class SaturdayWages(http.Controller):
@@ -142,7 +146,7 @@ class SaturdayWages(http.Controller):
             'count': wages.search_count(domain), 'advanceCount': advances.search_count(domain),
             'settlementCount': settlements.search_count(domain),
             'unmatchedAdvances': advances.search_count(domain + [('voided', '=', False), ('payment_match_ids', '=', False)]),
-            'unmatchedPayments': settlements.search_count(domain + [('voided', '=', False), ('paid_cents', '>', 0), ('payment_match_ids', '=', False)]),
+            'unmatchedPayments': settlements.search_count(domain + [('voided', '=', False), ('paid_cents', '>', 0), ('payment_match_ids', '=', False), ('additional_payment_match_ids', '=', False)]),
             'correctionCount': corrections.search_count(audit_domain),
             'corrections': [{'id': c.id, 'kind': c.kind, 'reference': c.reference, 'reason': c.reason,
                              'before': c.before, 'after': c.after, 'date': c.create_date.replace(tzinfo=timezone.utc).isoformat(),
@@ -178,7 +182,7 @@ class SaturdayWages(http.Controller):
         return json_response({'id': result.id})
 
     @http.route('/sat/api/employees/wages/verify', type='http', auth='user', methods=['POST'])
-    def verify(self, employee_id=None, kind=None, record_id=None, payment_id=None, payment_number=None):
+    def verify(self, employee_id=None, kind=None, record_id=None, payment_id=None, payment_number=None, additional_ids=None):
         require_salary()
         env = request.env
         if not env.user.has_group('account.group_account_readonly'):
@@ -199,7 +203,10 @@ class SaturdayWages(http.Controller):
                     if len(payments) != 1:
                         raise ValidationError('Enter an exact, unique native payment number.')
                     native_id = payments.id
-                result = env['sat.employee.payment.match']._match(kind, target.id, native_id)
+                if additional_ids and len(additional_ids) > 600:
+                    raise ValidationError('Too many additional allocations.')
+                extra_ids = [parse_positive(value, 'settlement') for value in additional_ids.split(',')] if additional_ids else []
+                result = env['sat.employee.payment.match']._match(kind, target.id, native_id, extra_ids)
         except ValidationError as exc:
             return request.make_json_response({'error': str(exc)}, status=400, headers=[('Cache-Control', 'no-store')])
         except AccessError:

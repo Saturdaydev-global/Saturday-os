@@ -1,7 +1,7 @@
 from collections import Counter
 from math import isfinite
 
-from odoo import api, fields, models
+from odoo import Command, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 from .employee_wages import cents, day, reference, require_payroll
@@ -16,6 +16,18 @@ def target_record(env, kind, record_id):
     if not record:
         raise ValidationError('Salary record not found in the current company.')
     return record
+
+
+def payment_matches(record):
+    return record._payment_matches() if record._name == 'sat.employee.settlement' else record.payment_match_ids
+
+
+def lock_settlements(records):
+    # Lock all wage parents before advances, in deterministic order.
+    for wage in records.wage_id.sorted('id'):
+        wage._touch()
+    for advance in records.advance_id.sorted('id'):
+        advance._touch()
 
 
 def lock_target(record):
@@ -68,6 +80,10 @@ class EmployeeCorrection(models.Model):
             if existing.kind != kind or existing[kind + '_id'] != record or existing.reason != reason or existing.after != after:
                 raise ValidationError('Correction reference already used for different details.')
             return existing
+        if kind == 'settlement':
+            matches = payment_matches(record)
+            if matches and len(matches._settlements()) > 1:
+                return self._correct_payment_group(record, matches, ref, reason)
         lock_target(record)
         native_reversal = False
         if kind == 'wage':
@@ -78,8 +94,9 @@ class EmployeeCorrection(models.Model):
         else:
             if record.voided:
                 raise ValidationError('This record is already voided.')
-            if record.payment_match_ids:
-                native_reversal = record.payment_match_ids._reversal_evidence().id
+            matches = payment_matches(record)
+            if matches:
+                native_reversal = matches._reversal_evidence().id
             if kind == 'advance' and record.settlement_ids.filtered(lambda line: not line.voided):
                 raise ValidationError('Void the related deductions before correcting this advance.')
             before = (str(record.amount_cents) if kind == 'advance'
@@ -93,6 +110,29 @@ class EmployeeCorrection(models.Model):
         if native_reversal:
             audit['native_reversal_id'] = native_reversal
         return super().create(audit)
+
+    def _correct_payment_group(self, selected, match, ref, reason):
+        records = match._settlements()
+        if len(ref) > 70:
+            raise ValidationError('Use a correction reference of at most 70 characters for a grouped payment.')
+        lock_settlements(records)
+        if any(records.mapped('voided')):
+            raise ValidationError('A grouped payment has already been corrected. Review correction history.')
+        reversal = match._reversal_evidence()
+        audit = self.browse()
+        for record in records.sorted('id'):
+            record_ref = ref if record == selected else f'{ref}/{record.id}'
+            before = f'{record.paid_cents}/{record.deduction_cents}'
+            record._void()
+            created = super().create({
+                'company_id': record.company_id.id, 'employee_id': record.employee_id.id,
+                'kind': 'settlement', 'settlement_id': record.id, 'reference': record_ref,
+                'reason': reason, 'before': before, 'after': 'Voided',
+                'native_reversal_id': reversal.id,
+            })
+            if record == selected:
+                audit = created
+        return audit
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -114,6 +154,9 @@ class EmployeePaymentMatch(models.Model):
     employee_id = fields.Many2one('hr.employee', required=True, readonly=True, check_company=True, ondelete='restrict')
     advance_id = fields.Many2one('sat.employee.advance', check_company=True, ondelete='restrict')
     settlement_id = fields.Many2one('sat.employee.settlement', check_company=True, ondelete='restrict')
+    additional_settlement_ids = fields.Many2many(
+        'sat.employee.settlement', 'sat_employee_payment_match_extra_rel',
+        'match_id', 'settlement_id', readonly=True, check_company=True)
     payment_id = fields.Many2one('account.payment', required=True, check_company=True, ondelete='restrict', groups='account.group_account_readonly')
     move_id = fields.Many2one('account.move', required=True, check_company=True, ondelete='restrict', groups='account.group_account_readonly')
     _unique_payment = models.Constraint('UNIQUE(payment_id)', 'This native payment is already matched.')
@@ -121,19 +164,40 @@ class EmployeePaymentMatch(models.Model):
     _unique_settlement = models.Constraint('UNIQUE(settlement_id)', 'This settlement is already matched.')
     _one_target = models.Constraint('CHECK ((advance_id IS NOT NULL) <> (settlement_id IS NOT NULL))', 'Select exactly one salary record.')
 
+    def _settlements(self):
+        self.ensure_one()
+        return self.settlement_id | self.additional_settlement_ids
+
     @api.model
-    def _check_payment(self, record, payment):
-        expected = record.amount_cents if record._name == 'sat.employee.advance' else record.paid_cents
-        if (not expected or record.voided or not record.employee_id.work_contact_id
-                or payment.company_id != record.company_id or payment.currency_id.name != 'LKR'
-                or payment.payment_type != 'outbound' or payment.partner_id != record.employee_id.work_contact_id
-                or payment.date != record.day or payment.state != 'paid'
+    def _validate_payment(self, records, payment):
+        first = records[0]
+        is_advance = records._name == 'sat.employee.advance'
+        expected = sum(records.mapped('amount_cents' if is_advance else 'paid_cents'))
+        if (not expected or any(records.mapped('voided'))
+                or any(not (r.amount_cents if is_advance else r.paid_cents) for r in records)
+                or any(r.employee_id != first.employee_id or r.company_id != first.company_id
+                       or r.day != first.day for r in records)
+                or not first.employee_id.work_contact_id
+                or payment.company_id != first.company_id or payment.currency_id.name != 'LKR'
+                or payment.payment_type != 'outbound' or payment.partner_id != first.employee_id.work_contact_id
+                or payment.date != first.day or payment.state != 'paid'
                 or not payment.move_id or payment.move_id.state != 'posted'
+                or payment.journal_id != payment.move_id.journal_id
+                or payment.journal_id.company_id != first.company_id
                 or (self and self.move_id != payment.move_id)
                 or payment.currency_id.compare_amounts(payment.amount, expected / 100) != 0
                 or self.env['account.move'].search_count([
                     ('reversed_entry_id', '=', payment.move_id.id), ('state', '=', 'posted')])):
-            raise ValidationError('Native payment must be paid, posted, unreversed, outbound LKR, and match the employee contact, date and amount.')
+            raise ValidationError('Native payment must be paid, posted, unreversed, outbound LKR, and match the employee contact, date, journal and total allocated amount.')
+
+    @api.model
+    def _check_payment(self, record, payment):
+        records = record
+        if self:
+            records = self.advance_id if record._name == 'sat.employee.advance' else self._settlements()
+            if record not in records:
+                raise ValidationError('Salary record does not belong to this native payment match.')
+        self._validate_payment(records, payment)
 
     def _reversal_evidence(self):
         self.ensure_one()
@@ -165,30 +229,48 @@ class EmployeePaymentMatch(models.Model):
         return reversal
 
     @api.model
-    def _match(self, kind, record_id, payment_id):
+    def _match(self, kind, record_id, payment_id, additional_ids=()):
         require_payroll(self.env)
         if not self.env.user.has_group('account.group_account_readonly'):
             raise AccessError('Accounting read access is required to verify a payment.')
-        if kind not in ('advance', 'settlement'):
+        if kind not in ('advance', 'settlement') or (kind != 'settlement' and additional_ids):
             raise ValidationError('Select an advance or salary payment.')
         record = target_record(self.env, kind, record_id)
-        lock_target(record)
+        records = record
+        if kind == 'settlement':
+            if len(additional_ids) > 49 or len(set(additional_ids)) != len(additional_ids) or record_id in additional_ids:
+                raise ValidationError('Select up to 50 distinct salary settlements.')
+            for extra_id in additional_ids:
+                extra = target_record(self.env, kind, extra_id)
+                if extra.employee_id != record.employee_id or extra.day != record.day:
+                    raise ValidationError('Allocate only settlements for the same employee and payment date.')
+                records |= extra
+            lock_settlements(records)
+        else:
+            lock_target(record)
         payment = self.env['account.payment'].search([
             ('id', '=', payment_id), ('company_id', '=', self.env.company.id),
         ], limit=1)
         if not payment:
             raise ValidationError('Native payment not found in the current company.')
-        existing = record.payment_match_ids
-        (existing or self)._check_payment(record, payment)
+        existing = self.browse()
+        for item in records:
+            existing |= payment_matches(item)
         if existing:
-            if existing.payment_id != payment:
-                raise ValidationError('This salary record already has a different native payment.')
+            if len(existing) != 1 or existing.payment_id != payment:
+                raise ValidationError('A salary record already has a different native payment.')
+            matched = existing.advance_id if kind == 'advance' else existing._settlements()
+            if matched != records:
+                raise ValidationError('Native payment already matched to a different allocation set.')
+            existing._validate_payment(records, payment)
             return existing
+        self._validate_payment(records, payment)
         if self.search_count([('payment_id', '=', payment.id)]):
             raise ValidationError('This native payment is already matched to another salary record.')
         return super().create({
             'company_id': record.company_id.id, 'employee_id': record.employee_id.id,
             kind + '_id': record.id, 'payment_id': payment.id, 'move_id': payment.move_id.id,
+            'additional_settlement_ids': [Command.set((records - record).ids)] if kind == 'settlement' else [],
         })
 
     @api.model_create_multi
