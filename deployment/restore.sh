@@ -9,45 +9,19 @@ source_dir=${1:?Supply backup directory}
     cd "$source_dir"
     test -s database.dump
     test -s filestore.tar.gz
-    # Check the exact required files, not an incomplete or substituted manifest.
+    # Require the two exact files, not an incomplete or substituted manifest.
     test "$(wc -l < SHA256SUMS)" -eq 2
-    grep -Eq '^[0-9a-f]{64}  database\.dump
-if [[ -n "$(docker compose ps -aq)" ]]; then
-  echo "Project already has containers; use a fresh project" >&2
-  exit 1
-fi
-if [[ -n "$(docker volume ls -q --filter label=com.docker.compose.project="$COMPOSE_PROJECT_NAME")" ]]; then
-  echo "Project already has volumes; use a fresh project" >&2
-  exit 1
-fi
-docker compose up -d --wait db
-docker compose exec -T db createdb -U odoo saturday
-docker compose exec -T db pg_restore -U odoo --exit-on-error --no-owner -d saturday < "$source_dir/database.dump"
-docker compose run --rm -T --no-deps --entrypoint sh odoo -c 'test ! -e /var/lib/odoo/filestore/saturday && tar -xzf - -C /var/lib/odoo' < "$source_dir/filestore.tar.gz"
-echo "Restore staged. Start Odoo only on an isolated test network; inspect data before any cutover."
- SHA256SUMS
-    grep -Eq '^[0-9a-f]{64}  filestore\.tar\.gz
-if [[ -n "$(docker compose ps -aq)" ]]; then
-  echo "Project already has containers; use a fresh project" >&2
-  exit 1
-fi
-if [[ -n "$(docker volume ls -q --filter label=com.docker.compose.project="$COMPOSE_PROJECT_NAME")" ]]; then
-  echo "Project already has volumes; use a fresh project" >&2
-  exit 1
-fi
-docker compose up -d --wait db
-docker compose exec -T db createdb -U odoo saturday
-docker compose exec -T db pg_restore -U odoo --exit-on-error --no-owner -d saturday < "$source_dir/database.dump"
-docker compose run --rm -T --no-deps --entrypoint sh odoo -c 'test ! -e /var/lib/odoo/filestore/saturday && tar -xzf - -C /var/lib/odoo' < "$source_dir/filestore.tar.gz"
-echo "Restore staged. Start Odoo only on an isolated test network; inspect data before any cutover."
- SHA256SUMS
+    grep -Eq '^[0-9a-f]{64}  database\.dump$' SHA256SUMS
+    grep -Eq '^[0-9a-f]{64}  filestore\.tar\.gz$' SHA256SUMS
     sha256sum --strict -c SHA256SUMS
 )
-if [[ -n "$(docker compose ps -aq)" ]]; then
+containers=$(docker compose ps -aq)
+if [[ -n "$containers" ]]; then
   echo "Project already has containers; use a fresh project" >&2
   exit 1
 fi
-if [[ -n "$(docker volume ls -q --filter label=com.docker.compose.project="$COMPOSE_PROJECT_NAME")" ]]; then
+volumes=$(docker volume ls -q --filter label=com.docker.compose.project="$COMPOSE_PROJECT_NAME")
+if [[ -n "$volumes" ]]; then
   echo "Project already has volumes; use a fresh project" >&2
   exit 1
 fi
