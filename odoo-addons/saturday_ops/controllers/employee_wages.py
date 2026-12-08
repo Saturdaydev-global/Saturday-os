@@ -74,6 +74,50 @@ def settlement_row(line):
             'accounting': accounting_status(line) if line.paid_cents or line.voided else 'not applicable'}
 
 
+def report_dates(start, end):
+    try:
+        first = date.fromisoformat(start) if start else None
+        last = date.fromisoformat(end) if end else None
+        if first and last and first > last:
+            raise ValueError
+    except (ValueError, TypeError):
+        raise BadRequest('Invalid report date range.') from None
+    return ([('day', '>=', first)] if first else []) + ([('day', '<=', last)] if last else [])
+
+
+def factory_salary_report(env, query, page, dates):
+    employees = env['hr.employee'].with_context(active_test=False)
+    domain = [('company_id', '=', env.company.id), ('name', 'ilike', query)]
+    selected = employees.search(domain, order='name,id', limit=50, offset=(page - 1) * 50)
+    wage_fields = ['gross_cents:sum', 'paid_cents:sum', 'deducted_cents:sum', 'outstanding_cents:sum']
+    advance_fields = ['remaining_cents:sum']
+    common = [('company_id', '=', env.company.id)]
+    matched = common + [('employee_id.name', 'ilike', query)]
+    selected_domain = common + [('employee_id', 'in', selected.ids)]
+    wages = env['sat.employee.wage'].with_context(active_test=False)
+    advances = env['sat.employee.advance'].with_context(active_test=False)
+    wage_rows = {employee.id: values for employee, *values in wages._read_group(
+        selected_domain + dates, groupby=['employee_id'], aggregates=wage_fields)}
+    advance_rows = {employee.id: remaining or 0 for employee, remaining in advances._read_group(
+        selected_domain, groupby=['employee_id'], aggregates=advance_fields)}
+
+    def amounts(values, remaining):
+        gross, paid, deducted, outstanding = [value or 0 for value in values]
+        return {'gross': gross, 'paid': paid, 'deducted': deducted,
+                'outstanding': outstanding, 'advanceRemaining': remaining or 0}
+
+    totals = wages._read_group(matched + dates, aggregates=wage_fields)
+    advance_totals = advances._read_group(matched, aggregates=advance_fields)
+    return {
+        'count': employees.search_count(domain), 'pageSize': 50,
+        'rows': [{'id': employee.id, 'name': employee.name, 'active': employee.active,
+                  **amounts(wage_rows.get(employee.id, [0, 0, 0, 0]), advance_rows.get(employee.id, 0))}
+                 for employee in selected],
+        'totals': amounts(totals[0] if totals else [0, 0, 0, 0],
+                          advance_totals[0][0] if advance_totals else 0),
+    }
+
+
 class SaturdayWages(http.Controller):
     @http.route('/sat/employees/wages', type='http', auth='user', methods=['GET'])
     def app(self):
@@ -100,7 +144,10 @@ class SaturdayWages(http.Controller):
                     'advanceCount': 0, 'settlementCount': 0, 'openWages': [], 'openAdvances': [],
                     'corrections': [], 'correctionCount': 0, 'unmatchedAdvances': 0, 'unmatchedPayments': 0,
                     'canVerify': env.user.has_group('account.group_account_readonly')}
+        page = parse_positive(page, 'page', maximum=10000)
+        dates = report_dates(start, end)
         if not employee_id:
+            response['summary'] = factory_salary_report(env, query, page, dates)
             return json_response(response)
         employee = env['hr.employee'].with_context(active_test=False).search(
             domain + [('id', '=', parse_positive(employee_id, 'employee'))], limit=1)
@@ -108,16 +155,7 @@ class SaturdayWages(http.Controller):
             raise NotFound('Employee not found.')
         domain += [('employee_id', '=', employee.id)]
         all_dates = list(domain)
-        try:
-            if start:
-                domain.append(('day', '>=', date.fromisoformat(start)))
-            if end:
-                domain.append(('day', '<=', date.fromisoformat(end)))
-            if start and end and date.fromisoformat(start) > date.fromisoformat(end):
-                raise ValueError
-        except (ValueError, TypeError):
-            raise BadRequest('Invalid report date range.') from None
-        page = parse_positive(page, 'page', maximum=10000)
+        domain += dates
         wages = env['sat.employee.wage']
         advances = env['sat.employee.advance']
         settlements = env['sat.employee.settlement']

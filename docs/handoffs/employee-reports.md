@@ -1,0 +1,3 @@
+# Dec 8 factory salary report candidate
+
+Base `485a8b7956bbcc3790541f30624ced5784ee63d5`; #12. Adds company/HR-manager-scoped summary for all matching employees including inactive, selected wage dates with current operational balances, all-date remaining advances, bounded pagination, exact integer cents from existing stored fields, and print of current page. No accounting or policy change. HTTP regression covers cross-period deductions, inactive employees, exact cents, paging and denied access. Runtime CI and browser validation pending. Factory-wide attendance range report, verified accounting allocations and durable wage requests remain open.
