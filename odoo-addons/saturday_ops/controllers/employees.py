@@ -109,15 +109,21 @@ class SaturdayEmployees(http.Controller):
         def receipt(attendance):
             return json_response({**serialize(attendance), 'scope': attendance_scope(), 'requestKey': key})
 
+        def rejected_arrival(reason):
+            return request.make_json_response({
+                'scope': attendance_scope(), 'requestKey': key,
+                'employeeId': employee.id, 'rejected': True, 'error': reason,
+            }, status=409, headers=[('Cache-Control', 'no-store')])
+
         try:
             if action == 'arrival':
                 existing = attendances.search(domain + [('sat_check_in_key', '=', key)], limit=1)
                 if existing:
                     return receipt(existing)
                 if not employee.active:
-                    raise Conflict('Employee is inactive.')
+                    return rejected_arrival('Employee is inactive.')
                 if attendances.search_count(domain + [('check_out', '=', False)]):
-                    raise Conflict('Arrival already recorded. Refresh attendance.')
+                    return rejected_arrival('Another arrival is already recorded. Refresh attendance.')
                 attendance = attendances.create({
                     'employee_id': employee.id, 'check_in': fields.Datetime.now(),
                     'sat_check_in_key': key,
