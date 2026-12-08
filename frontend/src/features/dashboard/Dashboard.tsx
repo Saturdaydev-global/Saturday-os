@@ -15,11 +15,11 @@ interface Summary {
 }
 
 const definitions = {
-  production: {label: 'Production batches recorded today', href: '/sat/?production=1'},
-  attendance: {label: 'Attendance arrivals today', href: '/sat/employees'},
-  employees: {label: 'Active employees', href: '/sat/employees/directory'},
-  invoices: {label: 'Posted customer invoices dated today', href: '/sat/?area=purchasing'},
-  utilities: {label: 'Unpaid utility bills due in the next 7 days', href: '/sat/?area=purchasing'},
+  production: 'Production batches recorded today',
+  attendance: 'Attendance arrivals today',
+  employees: 'Active employees',
+  invoices: 'Posted customer invoices dated today',
+  utilities: 'Unpaid utility bills due in the next 7 days',
 } as const;
 type Metric = keyof typeof definitions;
 type Snapshot =
@@ -64,10 +64,12 @@ export function Dashboard({online, visible, generation}: {online: boolean; visib
     {data && <>
       <p className="small">Business date: {data.day}. Checked at {new Date(data.checkedAt).toLocaleTimeString('en-LK', {timeZone: 'Asia/Colombo', hour: '2-digit', minute: '2-digit', second: '2-digit'})} (Colombo).</p>
       <section aria-label="Operational figures" className="dashboard-figures">
-        {(Object.keys(definitions) as Metric[]).filter(metric => data.metrics[metric] !== undefined).map(metric => <div className="dashboard-figure" key={metric}>
-          <h2>{definitions[metric].label}</h2>
-          <strong>{formatQuantity(data.metrics[metric]!)}</strong>
-        </div>)}
+        {(Object.keys(definitions) as Metric[]).map(metric => {
+          const value = data.metrics[metric];
+          return value === undefined ? null : <div className="dashboard-figure" key={metric}>
+            <h2>{definitions[metric]}</h2><strong>{formatQuantity(value)}</strong>
+          </div>;
+        })}
       </section>
       {data.materials && <section className="dashboard-materials" aria-labelledby="dashboard-materials-title">
         <header><h2 id="dashboard-materials-title">Available raw materials{data.materials.warehouse ? ` — ${data.materials.warehouse}` : ''}</h2><a href="/sat/">Check finished stock</a></header>
