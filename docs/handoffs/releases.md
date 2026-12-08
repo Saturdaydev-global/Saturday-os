@@ -24,3 +24,7 @@ Cargo lock bootstrap run 47689960401 job 146209921332 succeeded. Artifact 160042
 ## Addon upgrade rehearsal candidate — December 7 completion
 
 Upgrade from verified f454459 on disposable, isolated Compose projects. Build baseline, run existing committed factory race/audit and smoke filestore fixture, back up using native deployment script, restore into a fresh instance using the current image, update addon with `-u saturday_ops`, check preserved native records/filestore, replay exact original sale under original actor, audit again. New mandatory CI step and addon schema version 19.0.0.2.0. No real database, deployment or signed release. Exact CI pending.
+
+## CI cancellation fix — Dec 8
+
+Observed Verify #114 (47899965288) startup_failure with zero jobs; exact cause unavailable. Manual run 47903513453 and latest main push 47904020914 were cancelled, while delayed older merge push 47904125757 started. Existing shared main concurrency group permits this. Change Verify to per-run unique groups for push/manual events, PR-ref groups for obsolete PR cancellation only. Preserve all tests and release approval; before publishing a draft require live main SHA to equal the verified SHA. Local policy scenario check (five cases) passed; exact GitHub CI and merge still required. No deployment. Startup failure is a separate unresolved platform issue.

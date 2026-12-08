@@ -12,8 +12,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: verify-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+  # Delayed push events must not cancel newer main or manual verification.
+  # Only revisions of the same PR share a group; all other runs are independent.
+  group: verify-v2-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   checks:
     runs-on: ubuntu-24.04
@@ -331,6 +333,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          current_main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [ "$current_main" != "$GITHUB_SHA" ]; then
+            echo "Main advanced during verification; rerun release on the current main commit."
+            exit 1
+          fi
           version=$(node -p "require('./frontend/package.json').version")
           tag="v$version"
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then exit 1; fi
