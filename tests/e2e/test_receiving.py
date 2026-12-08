@@ -1,5 +1,7 @@
 """Desktop and mobile receipt entry on independent synthetic purchase orders."""
+import csv
 import unittest
+from pathlib import Path
 from playwright.sync_api import expect
 
 import test_stock
@@ -46,6 +48,16 @@ class ReceivingAcceptance(unittest.TestCase):
                 self.assertEqual(len(matching), (index+1)*2, history.json())
                 self.assertEqual(sum(row["quantity"] for row in matching), (index+1)*10)
                 expect(report.get_by_text("QA Receiving Dolomite", exact=True)).to_have_count((index+1)*2)
+                with page.expect_download() as download:
+                    page.get_by_role("button", name="Export Material movements page (CSV)").click()
+                with Path(download.value.path()).open(encoding="utf-8-sig", newline="") as stream:
+                    rows = list(csv.DictReader(stream))
+                exported = [row for row in rows if row["Material"] == "QA Receiving Dolomite"]
+                self.assertEqual(len(exported), len(matching))
+                self.assertEqual(sum(float(row["Quantity"]) for row in exported), (index+1)*10)
+                evidence = Path("browser-evidence")
+                evidence.mkdir(exist_ok=True)
+                page.screenshot(path=str(evidence / f"receiving-report-{viewport['width']}.png"), full_page=True)
                 page.reload()
                 expect(page.get_by_role("heading", name="Daily material movements")).to_be_visible()
                 expect(report.get_by_text("QA Receiving Dolomite", exact=True)).to_have_count((index+1)*2)
