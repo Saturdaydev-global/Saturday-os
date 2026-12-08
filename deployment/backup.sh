@@ -11,11 +11,23 @@ if ! grep -qx odoo <<< "$running"; then
   echo "Odoo must be running at backup start" >&2
   exit 1
 fi
+restart_on_exit() {
+    status=$?
+    if ! docker compose start odoo; then
+        echo "Backup failed to restart Odoo; operator intervention required." >&2
+        exit 1
+    fi
+    exit "$status"
+}
+trap restart_on_exit EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 docker compose stop odoo
-trap 'docker compose start odoo' EXIT
 docker compose exec -T db pg_dump -U odoo -Fc saturday > "$destination/database.dump"
 docker compose run --rm -T --no-deps --entrypoint tar odoo -C /var/lib/odoo -czf - filestore/saturday > "$destination/filestore.tar.gz"
 test -s "$destination/database.dump"
 test -s "$destination/filestore.tar.gz"
 (cd "$destination" && sha256sum database.dump filestore.tar.gz > SHA256SUMS)
-echo "Backup created. Copy to encrypted offsite storage and rehearse restore."
+docker compose start odoo
+trap - EXIT TERM INT
+echo "Backup created and Odoo restarted. Verify and mirror the complete pair."
