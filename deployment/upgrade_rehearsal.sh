@@ -19,6 +19,7 @@ sed -i 's/saturday-operations:local/saturday-operations:upgrade-base/;s/127.0.0.
 cleanup() {
     COMPOSE_PROJECT_NAME=sat-upgrade-base COMPOSE_FILE="$base_dir/compose.yaml" docker compose down -v || true
     COMPOSE_PROJECT_NAME=restore-upgrade-ci COMPOSE_FILE="$RUNNER_TEMP/sat-upgrade-current.yaml" docker compose down -v || true
+    COMPOSE_PROJECT_NAME=restore-rollback-ci COMPOSE_FILE="$base_dir/compose.yaml" docker compose down -v || true
     git worktree remove --force "$base_dir" || true
 }
 trap cleanup EXIT
@@ -61,3 +62,19 @@ export SAT_QA_UPGRADE_REPLAY="$RUNNER_TEMP/sat-upgrade-replay.json"
 PYTHONPATH="$root/tests/qa" python "$root/deployment/upgrade_replay.py"
 docker compose run --rm -T -e SAT_QA_DISPOSABLE odoo odoo shell -d saturday --no-http < "$root/tests/qa/audit_factory.py"
 echo "Existing addon upgrade, native records, filestore and old request replay passed"
+
+# Simulate a failed post-upgrade migration after a committed change. Rebuild
+# from the unchanged pre-upgrade backup using the prior image and fresh volumes.
+if printf '%s\n' "env['ir.config_parameter'].sudo().set_param('sat.qa.failed_upgrade', '1'); env.cr.commit(); raise RuntimeError('Synthetic migration failure')" | docker compose run --rm -T odoo odoo shell -d saturday --no-http > "$RUNNER_TEMP/sat-failed-upgrade.log" 2>&1; then
+    echo "Fault injection did not fail" >&2
+    exit 1
+fi
+grep -q 'RuntimeError: Synthetic migration failure' "$RUNNER_TEMP/sat-failed-upgrade.log"
+docker compose down -v
+export COMPOSE_PROJECT_NAME=restore-rollback-ci
+export COMPOSE_FILE="$base_dir/compose.yaml"
+bash "$root/deployment/restore.sh" "$backup" --new-instance
+docker compose run --rm -T -e SAT_QA_DISPOSABLE odoo odoo shell -d saturday --no-http < "$base_dir/deployment/restore_check.py"
+docker compose run --rm -T -e SAT_QA_DISPOSABLE odoo odoo shell -d saturday --no-http < "$base_dir/tests/qa/audit_factory.py"
+printf '%s\n' "assert not env['ir.config_parameter'].sudo().get_param('sat.qa.failed_upgrade')" | docker compose run --rm -T odoo odoo shell -d saturday --no-http
+echo "Synthetic migration failure rollback to prior image, database and filestore passed"
