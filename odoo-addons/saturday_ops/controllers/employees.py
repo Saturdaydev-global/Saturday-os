@@ -1,3 +1,4 @@
+from hashlib import sha256
 from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -16,6 +17,11 @@ ZONE = ZoneInfo('Asia/Colombo')
 def require_attendance():
     if not request.env.user.has_group('hr_attendance.group_hr_attendance_user'):
         raise Forbidden('Attendance access is required.')
+
+
+def attendance_scope():
+    env = request.env
+    return sha256(f'{env.cr.dbname}:{env.uid}:{env.company.id}'.encode()).hexdigest()
 
 
 def employee_domain():
@@ -79,15 +85,18 @@ class SaturdayEmployees(http.Controller):
             'history': [serialize(a) for a in history[:500]],
             'historyTruncated': len(history) > 500,
             'csrf': request.csrf_token(),
+            'scope': attendance_scope(),
             'canManageEmployees': env.user.has_group('hr.group_hr_user'),
             'canRecordWages': env.user.has_group('hr.group_hr_manager'),
         })
 
     @http.route('/sat/api/employees/attendance', type='http', auth='user', methods=['POST'])
-    def mark_attendance(self, employee_id=None, action=None, request_key=None, attendance_id=None):
+    def mark_attendance(self, employee_id=None, action=None, request_key=None, attendance_id=None, scope=None):
         require_attendance()
         env = request.env
-        employee = env['hr.employee'].search(employee_domain() + [
+        if scope is not None and scope != attendance_scope():
+            raise Forbidden('Attendance request belongs to a different account.')
+        employee = env['hr.employee'].with_context(active_test=False).search(employee_domain() + [
             ('id', '=', parse_positive(employee_id, 'employee'))], limit=1)
         if not employee:
             raise NotFound('Employee not found.')
@@ -97,11 +106,16 @@ class SaturdayEmployees(http.Controller):
             raise BadRequest('Invalid request key.')
         attendances = env['hr.attendance']
         domain = [('employee_id', '=', employee.id)]
+        def receipt(attendance):
+            return json_response({**serialize(attendance), 'scope': attendance_scope(), 'requestKey': key})
+
         try:
             if action == 'arrival':
                 existing = attendances.search(domain + [('sat_check_in_key', '=', key)], limit=1)
                 if existing:
-                    return json_response(serialize(existing))
+                    return receipt(existing)
+                if not employee.active:
+                    raise Conflict('Employee is inactive.')
                 if attendances.search_count(domain + [('check_out', '=', False)]):
                     raise Conflict('Arrival already recorded. Refresh attendance.')
                 attendance = attendances.create({
@@ -121,4 +135,4 @@ class SaturdayEmployees(http.Controller):
                 raise BadRequest('Select arrival or departure.')
         except AccessError:
             raise Forbidden('Attendance access is required.')
-        return json_response(serialize(attendance))
+        return receipt(attendance)

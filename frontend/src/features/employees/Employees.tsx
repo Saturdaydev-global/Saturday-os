@@ -1,9 +1,9 @@
 import {useEffect, useRef, useState} from 'react';
+import {confirmedReceipt,executeIntent,loadIntent,storageKey,type AttendanceIntent} from './intent';
 
 type Employee = {id:number; name:string; openId:number|null};
 type Attendance = {id:number; employeeId:number; name:string; arrival:string; departure:string|null; hours:number};
-type Data = {rows:Employee[]; count:number; day:string; history:Attendance[]; historyTruncated:boolean; csrf:string; canManageEmployees:boolean; canRecordWages:boolean};
-type Pending = {employee:number; attendance:number|null; key:string};
+type Data = {rows:Employee[]; count:number; day:string; history:Attendance[]; historyTruncated:boolean; csrf:string; scope:string; canManageEmployees:boolean; canRecordWages:boolean};
 
 const formatTime = (value:string|null) => value ? new Date(value).toLocaleString('en-LK', {timeZone:'Asia/Colombo', dateStyle:'short', timeStyle:'short'}) : '—';
 
@@ -16,7 +16,10 @@ export function Employees(){
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState('');
-  const pending=useRef<Pending|null>(null);
+  const [pending,setPending]=useState<AttendanceIntent>();
+  const [intentReady,setIntentReady]=useState(false);
+  const [intentError,setIntentError]=useState('');
+  const [online,setOnline]=useState(navigator.onLine);
   const submitting=useRef(false);
   useEffect(()=>{
     const controller=new AbortController();
@@ -33,20 +36,44 @@ export function Employees(){
       .catch(e=>{if(!controller.signal.aborted)setError(e.message)});
     return ()=>controller.abort();
   },[query,day,page,revision]);
-  async function mark(employee:Employee){
-    if(!data || submitting.current)return;
-    submitting.current=true;
-    setBusy(true);setError('');setMessage('');
-    const previous=pending.current;
-    const key=previous?.employee===employee.id && previous.attendance===employee.openId?previous.key:crypto.randomUUID();
-    pending.current={employee:employee.id,attendance:employee.openId,key};
-    const body=new URLSearchParams({csrf_token:data.csrf,employee_id:String(employee.id),action:employee.openId?'departure':'arrival',request_key:key});
-    if(employee.openId)body.set('attendance_id',String(employee.openId));
+  const scope=data?.scope;
+  useEffect(()=>{
+    const update=()=>setOnline(navigator.onLine);
+    window.addEventListener('online',update);window.addEventListener('offline',update);
+    return ()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update)};
+  },[]);
+  useEffect(()=>{
+    setIntentReady(false);setPending(undefined);setIntentError('');
+    if(!scope)return;
+    const activeScope=scope;
+    function recover(){
+      try{
+        if(!navigator.locks)throw Error('Locks unavailable');
+        setPending(loadIntent(localStorage,activeScope));setIntentReady(true);setIntentError('');
+      }catch{setIntentReady(false);setIntentError('Attendance request storage is unavailable. Contact Management before recording attendance.')}
+    }
+    recover();
+    function changed(event:StorageEvent){if(event.key===storageKey(activeScope)||event.key===null)recover()}
+    window.addEventListener('storage',changed);
+    return ()=>window.removeEventListener('storage',changed);
+  },[scope]);
+  async function mark(entry:AttendanceIntent){
+    if(!data||!intentReady||!navigator.onLine||!navigator.locks||submitting.current)return;
+    const activeScope=data.scope;
+    submitting.current=true;setBusy(true);setError('');setMessage('');
     try{
-      const response=await fetch('/sat/api/employees/attendance',{method:'POST',credentials:'same-origin',body});
-      if(!response.ok || !response.headers.get('content-type')?.includes('application/json'))throw new Error('Attendance not confirmed. Refresh to check, or retry the same action.');
-      pending.current=null;
-      setMessage(employee.openId?'Departure recorded.':'Arrival recorded.');
+      await navigator.locks.request(storageKey(activeScope),async()=>{
+        try{
+          await executeIntent(localStorage,activeScope,entry,async()=>{
+            const body=new URLSearchParams({csrf_token:data.csrf,employee_id:String(entry.employee),action:entry.attendance===null?'arrival':'departure',request_key:entry.key,scope:activeScope});
+            if(entry.attendance!==null)body.set('attendance_id',String(entry.attendance));
+            const response=await fetch('/sat/api/employees/attendance',{method:'POST',credentials:'same-origin',cache:'no-store',body});
+            if(response.redirected||!response.ok||!response.headers.get('content-type')?.includes('application/json')||!confirmedReceipt(await response.json(),activeScope,entry))
+              throw Error('Attendance not confirmed. Reconnect or sign in, then retry the saved request. If rejected again, contact Management.');
+          },()=>setPending(entry));
+          setMessage(entry.attendance===null?'Arrival recorded.':'Departure recorded.');
+        }finally{setPending(loadIntent(localStorage,activeScope))}
+      });
       setData(undefined);setRevision(n=>n+1);
     }catch(e){setError(e instanceof Error?e.message:'Attendance not confirmed.')}
     finally{submitting.current=false;setBusy(false)}
@@ -55,9 +82,12 @@ export function Employees(){
     <header><h1>Employees</h1><button className="secondary" disabled={busy} onClick={()=>{setData(undefined);setRevision(n=>n+1)}}>Refresh</button></header>
     <section className="filters"><label>Search employee<input maxLength={100} value={query} disabled={busy} onChange={e=>{setData(undefined);setQuery(e.target.value);setPage(1)}}/></label><label>Attendance date<input type="date" value={day||data?.day||''} disabled={busy} onChange={e=>{setData(undefined);setDay(e.target.value)}}/></label></section>
     {error&&<p role="alert" className="error">{error}</p>}{message&&<p role="status">{message}</p>}
+    {!online&&<p role="status">No connection. Attendance cannot be recorded offline.</p>}
+    {intentError&&<p role="alert" className="error">{intentError}</p>}
+    {pending&&<section><p role="status">Unconfirmed {pending.attendance===null?'arrival':'departure'}. Retry this request before entering another.</p><button className="secondary" disabled={busy||!online||!intentReady} onClick={()=>void mark(pending)}>Retry attendance</button></section>}
     {!data&&!error&&<p role="status">Loading employees…</p>}
     {data&&<><div className="list-header"><h2>Mark attendance</h2>{data.canManageEmployees&&<a href="/odoo">Manage employee records ↗</a>}</div>
-    <div className="table-wrap"><table><thead><tr><th>Employee</th><th>Status now</th><th>Action</th></tr></thead><tbody>{data.rows.map(e=><tr key={e.id}><td>{e.name}</td><td>{e.openId?'Present':'Not checked in'}</td><td><button className="secondary" disabled={busy} onClick={()=>void mark(e)} aria-label={(e.openId?'Record departure for ':'Record arrival for ')+e.name}>{e.openId?'Departure':'Arrival'}</button></td></tr>)}{!data.rows.length&&<tr><td colSpan={3}>No employees found.</td></tr>}</tbody></table></div>
+    <div className="table-wrap"><table><thead><tr><th>Employee</th><th>Status now</th><th>Action</th></tr></thead><tbody>{data.rows.map(e=><tr key={e.id}><td>{e.name}</td><td>{e.openId?'Present':'Not checked in'}</td><td><button className="secondary" disabled={busy||!online||!intentReady||!!pending} onClick={()=>void mark({employee:e.id,attendance:e.openId,key:crypto.randomUUID()})} aria-label={(e.openId?'Record departure for ':'Record arrival for ')+e.name}>{e.openId?'Departure':'Arrival'}</button></td></tr>)}{!data.rows.length&&<tr><td colSpan={3}>No employees found.</td></tr>}</tbody></table></div>
     <div className="pagination"><button className="secondary" disabled={busy||page===1} onClick={()=>{setData(undefined);setPage(p=>p-1)}}>Previous</button><span>Page {page}</span><button className="secondary" disabled={busy||page*50>=data.count} onClick={()=>{setData(undefined);setPage(p=>p+1)}}>Next</button></div>
     <div className="list-header"><h2>Attendance history — {data.day}</h2></div>
     <div className="table-wrap"><table><thead><tr><th>Employee</th><th>Arrival</th><th>Departure</th><th>Worked hours</th></tr></thead><tbody>{data.history.map(a=><tr key={a.id}><td>{a.name}</td><td>{formatTime(a.arrival)}</td><td>{formatTime(a.departure)}</td><td>{a.departure?a.hours.toFixed(2):'—'}</td></tr>)}{!data.history.length&&<tr><td colSpan={4}>No attendance for this date and page.</td></tr>}</tbody></table></div>

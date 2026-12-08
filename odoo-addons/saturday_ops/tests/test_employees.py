@@ -28,9 +28,12 @@ class TestEmployeeApi(HttpCase):
         data = response.json()
         self.assertEqual([r['id'] for r in data['rows']], [self.employee.id])
         body = {'csrf_token': data['csrf'], 'employee_id': self.employee.id,
-                'action': 'arrival', 'request_key': str(uuid4())}
+                'action': 'arrival', 'request_key': str(uuid4()), 'scope': data['scope']}
         first = self.url_open('/sat/api/employees/attendance', data=body)
         self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json()['scope'], data['scope'])
+        self.assertEqual(first.json()['requestKey'], body['request_key'])
+        self.assertEqual(self.url_open('/sat/api/employees/attendance', data={**body, 'scope': '0' * 64}).status_code, 403)
         attendance_id = first.json()['id']
         self.assertEqual(self.url_open('/sat/api/employees/attendance', data=body).json()['id'], attendance_id)
         conflicting = self.url_open('/sat/api/employees/attendance', data={**body, 'request_key': str(uuid4())})
