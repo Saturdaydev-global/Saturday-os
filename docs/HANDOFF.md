@@ -182,3 +182,31 @@ Fixed supplier-stack documentation conflict and missing synthetic buying-company
 ## CI cancellation fix — Dec 8
 
 Observed Verify #114 (47899965288) startup_failure with zero jobs; exact cause unavailable. Manual run 47903513453 and latest main push 47904020914 were cancelled, while delayed older merge push 47904125757 started. Existing shared main concurrency group permits this. Change Verify to per-run unique groups for push/manual events, PR-ref groups for obsolete PR cancellation only. Preserve all tests and release approval; before publishing a draft require live main SHA to equal the verified SHA. Local policy scenario check (five cases) passed; exact GitHub CI and merge still required. No deployment. Startup failure is a separate unresolved platform issue.
+
+
+## December 8 engineering checkpoint — NOT COMPLETE
+
+Baseline main `485a8b7956bbcc3790541f30624ced5784ee63d5` passed [48006802021](https://github.com/Saturdaydev-global/Saturday-os/actions/runs/48006802021): 27 frontend / 50 native / 12 browser-API, independent committed employee and vendor races, integrated factory audit, production/sales, PDF, restore, mandatory addon upgrade and unsigned Windows installer. #39 corrected obsolete CI cancellation ordering.
+
+Merged with exact-head Linux and Windows verification:
+
+| PR | Verified head | CI | Merge | Frontend/native/browser |
+|---|---|---|---|---|
+| #41 design specification | 4207adea75933dab1513f7542aeffb2ca3020871 | [48007850719](https://github.com/Saturdaydev-global/Saturday-os/actions/runs/48007850719) | be498658c729b40a0ee69bada7da2dfd1d7faa98 | 27/50/12 |
+| #42 factory salary report | 365df04fb0801a243e4d6e8aa8f1e96b47a784d3 | [48008167286](https://github.com/Saturdaydev-global/Saturday-os/actions/runs/48008167286) | cb53ee893ce7ebb5b80d54d12c631ae100b52b0f | 27/51/12 |
+| #40 attendance recovery | bb62279e2f49100c89e747bd2c2e4702a8aa977d | [48008970580](https://github.com/Saturdaydev-global/Saturday-os/actions/runs/48008970580) | d43b944faea83a24a98a5ae22847ac4c95c20d71 | 29/50/14 |
+
+Main at checkpoint: `d43b944faea83a24a98a5ae22847ac4c95c20d71`. [Combined main CI 48011722190](https://github.com/Saturdaydev-global/Saturday-os/actions/runs/48011722190) running, not a pass. #40 desktop/mobile browser closure and lost-response recovery passed; definitive rejected attendance intent still requires Management review. #42 report totals are current recorded operational balances, not historical or reconciled accounting totals. #41 is source-reviewed documentation, not rendered approval.
+
+Unmerged candidates:
+
+- #43 directory `0e7214afe967a23f283a9ae0372907005f96bd2c`, [48008840342](https://github.com/Saturdaydev-global/Saturday-os/actions/runs/48008840342) passed 27/51/12, but archive/arrival race needs native committed concurrency proof and correction.
+- #44 grouped payment allocation `f3bae3e48363beb36788ee7ff248fe6ce3d7c362`, [48009334487](https://github.com/Saturdaydev-global/Saturday-os/actions/runs/48009334487) passed 27/51/12; needs independent committed grouped-payment race, integrated UI and correction checks.
+- #45 attendance audit/range report `a5a4e9e46adbcc60aa7c67046c5edb3d7666be5f`, [48009803663](https://github.com/Saturdaydev-global/Saturday-os/actions/runs/48009803663) running at checkpoint. Correction concurrency and native Management governance remain open.
+- #46 durable salary envelope `67d97ad3300766b9695458b9c11cbc71b0fa79de`, [48010590061](https://github.com/Saturdaydev-global/Saturday-os/actions/runs/48010590061) running. Definite BadRequest and discard of unsubmitted requests handled in revised candidate; older run cancelled. Independent committed envelope races, restart and full salary journeys remain open.
+
+Scoped handoffs are in respective PRs; #41 and #42 design/report handoffs and #40 attendance handoff merged. Combined unmerged HR integration not completed: shared Wages, route, import and security conflicts require explicit reconciliation. Two attempted integration tool batches exceeded the connector call limit before any repository write. Do not assume the attempted integration or visual fixes exist. Local Docker/checkout and remote execution unavailable; CI used for runtime verification. #12, #14, #15 and #18 updated with evidence and next acceptance tasks.
+
+Design specification: docs/design/operations-specification.md. Keep exact approved palette and Stock Finder first/default until owner decision; proposed dark Terracotta action variant, spacing/type/density, optional glass and mobile navigation require owner review. Actual desktop/mobile rendered screenshot and accessibility checks are unfinished. Do not claim UI-01 or HR-01 acceptance. No OCA payroll dependency or new ledger, statutory policy, real client records, deployment or release publication. Owner/client wage policies and real operator approval are separate gates, not explanations for incomplete engineering.
+
+December 8 NOT COMPLETE; December 9 full engineering gate NO-GO. Scoped frontend work may use verified design contract and stable main baseline without asserting release readiness. Merge remaining candidates only after review, independent safety tests and exact-head verification, then verify combined main.
