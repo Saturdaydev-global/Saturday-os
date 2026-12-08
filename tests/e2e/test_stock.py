@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
-from deployment.qa_server import unavailable_server
+from deployment.qa_server import unavailable_server, compose, ORIGIN
 
 
 class StockAcceptance(unittest.TestCase):
@@ -73,6 +73,55 @@ class StockAcceptance(unittest.TestCase):
         expect(page.get_by_role("row").filter(has_text="QA-RED-100")).to_be_visible()
         expect(page.get_by_text("Available stock", exact=True)).to_be_visible()
         return page
+
+    def test_rel01_update_preserves_current_page(self):
+        project = os.environ.get("COMPOSE_PROJECT_NAME")
+        self.assertEqual(self.url, ORIGIN)
+        self.assertIn(project, {"sat-ci", "saturday-independent-qa"})
+        self.assertEqual(compose(project, "port", "odoo", "8069"), "127.0.0.1:8069")
+        context = self.context("qa_stock")
+        page = self.open_stock(context)
+        page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=15000)
+        expect(page.get_by_role("button", name="Reload when ready")).to_have_count(0)
+        quantity = page.get_by_label("Required quantity")
+        quantity.fill("75")
+        expect(page.get_by_text("Enough stock", exact=True)).to_be_visible()
+        self.assertEqual(page.evaluate("caches.keys()"), [])
+        response = context.request.get("/sat/sw.js")
+        self.assertRegex(response.text(), r"// build: [0-9a-f]{64}")
+        manifest_url = page.locator('link[rel="manifest"]').get_attribute("href")
+        manifest = context.request.get(manifest_url).json()
+        self.assertEqual((manifest["id"], manifest["scope"], manifest["start_url"]), ("/sat/", "/sat/", "/sat/"))
+        self.assertEqual(manifest["display"], "standalone")
+        self.assertEqual({icon["sizes"] for icon in manifest["icons"]}, {"192x192", "512x512"})
+        for icon in manifest["icons"]:
+            image = context.request.get(icon["src"])
+            self.assertEqual(image.status, 200)
+            self.assertEqual(image.body()[:8], b"\x89PNG\r\n\x1a\n")
+
+        # Change only the worker served by the explicitly disposable container,
+        # then restore its exact original bytes even if an assertion fails.
+        worker = "/mnt/extra-addons/saturday_ops/static/app/sw.js"
+        original = compose(project, "exec", "-T", "odoo", "python3", "-c",
+                           f"import base64; print(base64.b64encode(open({worker!r}, 'rb').read()).decode())")
+        try:
+            compose(project, "exec", "-T", "odoo", "python3", "-c",
+                    f"with open({worker!r}, 'ab') as f: f.write(b'\\n// synthetic QA update\\n')")
+            page.evaluate("navigator.serviceWorker.ready.then(r => r.update())")
+            expect(page.get_by_role("button", name="Reload when ready")).to_be_visible(timeout=15000)
+            expect(quantity).to_have_value("75")
+            page.once("dialog", lambda dialog: dialog.dismiss())
+            page.get_by_role("button", name="Reload when ready").click()
+            expect(quantity).to_have_value("75")
+            expect(page.get_by_role("button", name="Reload when ready")).to_be_visible()
+            self.assertEqual(page.evaluate("caches.keys()"), [])
+        finally:
+            compose(project, "exec", "-T", "odoo", "python3", "-c",
+                    f"import base64; open({worker!r}, 'wb').write(base64.b64decode({original!r}))")
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="Reload when ready").click()
+        expect(page.get_by_role("heading", name="Stock finder")).to_be_visible()
+        self.assert_stock(context)
 
     def test_st01_st02_real_api_and_read_only(self):
         context = self.context("qa_stock")

@@ -46,6 +46,24 @@ jobs:
       - name: Measure compressed frontend
         run: python deployment/bundle_size.py
       - run: python -m compileall -q odoo-addons deployment
+      - name: Test restore manifest guard
+        run: bash deployment/test_restore_manifest.sh
+      - name: Test backup copying and retention
+        run: python -m unittest deployment.test_backup_cycle -v
+      - name: Resolve the exact PostgreSQL image
+        run: |
+          set -euo pipefail
+          docker pull postgres:16-alpine
+          ref=$(docker image inspect postgres:16-alpine --format '{{index .RepoDigests 0}}')
+          [[ "$ref" =~ ^(docker.io/library/)?postgres@sha256:[0-9a-f]{64}$ ]]
+          printf '%s\n' "$ref" | tee postgres-image.txt
+          echo "POSTGRES_IMAGE=$ref" >> "$GITHUB_ENV"
+          echo "POSTGRES_IMAGE_DIGEST=${ref##*@sha256:}" >> "$GITHUB_ENV"
+      - name: Validate production Compose configuration
+        env:
+          SATURDAY_IMAGE_DIGEST: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+          ODOO_CONFIG_PATH: /tmp/saturday-verify.conf
+        run: docker compose -f deployment/compose.yaml config --quiet
       - name: Build versioned image
         run: |
           version=$(node -p "require('./frontend/package.json').version")
@@ -84,13 +102,6 @@ jobs:
         env:
           SAT_QA_DISPOSABLE: '1'
         run: python -m deployment.browser_smoke
-      - name: Obtain independent QA suite if not yet merged
-        if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.browser_install.outcome == 'success' && hashFiles('tests/e2e/test_stock.py') == '' }}
-        uses: actions/checkout@v4
-        with:
-          ref: af04edd56d7120b00ebb77cb8bd73e7a389a47cf
-          path: .qa-source
-          persist-credentials: false
       - name: Run independent QA browser and API tests
         if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.browser_install.outcome == 'success' }}
         env:
@@ -99,16 +110,15 @@ jobs:
           SAT_QA_FIXTURE: ${{ runner.temp }}/sat-qa-fixture.json
         run: |
           set -euo pipefail
-          qa_root=.
-          if [ ! -f tests/e2e/test_stock.py ]; then qa_root=.qa-source; fi
-          test -s "$qa_root/tests/qa/seed_stock.py"
-          test -s "$qa_root/tests/e2e/test_stock.py"
-          docker compose run --rm -T -e SAT_QA_DISPOSABLE -e SAT_QA_PASSWORD odoo odoo shell -d saturday --no-http < "$qa_root/tests/qa/seed_stock.py" > "$RUNNER_TEMP/sat-qa-seed.log"
+          test -s "tests/qa/seed_stock.py"
+          test -s "tests/e2e/test_stock.py"
+          docker compose run --rm -T -e SAT_QA_DISPOSABLE -e SAT_QA_PASSWORD odoo odoo shell -d saturday --no-http < "tests/qa/seed_stock.py" > "$RUNNER_TEMP/sat-qa-seed.log"
           tail -n 1 "$RUNNER_TEMP/sat-qa-seed.log" > "$SAT_QA_FIXTURE"
           python -m json.tool "$SAT_QA_FIXTURE" >/dev/null
-          python -m unittest discover -s "$qa_root/tests/e2e" -p 'test_*.py' -v 2>&1 | tee independent-qa.log
+          python -m unittest discover -s "tests/e2e" -p 'test_*.py' -v 2>&1 | tee independent-qa.log
           grep -Eq '^Ran [1-9][0-9]* tests? in ' independent-qa.log
           grep -qx 'OK' independent-qa.log
+          if grep -Eq 'skipped|expected failure|unexpected success' independent-qa.log; then exit 1; fi
       - name: Verify committed integrated factory journey
         if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
         env:
@@ -173,9 +183,12 @@ jobs:
           set -euo pipefail
           export COMPOSE_FILE=compose.yaml
           bash deployment/backup.sh "$RUNNER_TEMP/sat-backup"
+          mv "$RUNNER_TEMP/sat-backup" "$RUNNER_TEMP/saturday-20261209T000000Z"
+          mkdir -m 700 "$RUNNER_TEMP/sat-mirror"
+          python -c 'from deployment.backup_cycle import record_images, mirror; from pathlib import Path; import os; root=Path(os.environ["RUNNER_TEMP"]); snapshot=root/"saturday-20261209T000000Z"; record_images(snapshot/"images.json"); print(mirror(snapshot,root/"sat-mirror"))'
           export COMPOSE_PROJECT_NAME=restore-ci
           trap 'docker compose down -v' EXIT
-          bash deployment/restore.sh "$RUNNER_TEMP/sat-backup" --new-instance
+          bash deployment/restore.sh "$RUNNER_TEMP/sat-mirror/saturday-20261209T000000Z" --new-instance
           docker compose run --rm -T odoo odoo shell -d saturday --no-http < deployment/restore_check.py
       - name: Rehearse addon upgrade from previously verified main
         if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.browser_install.outcome == 'success' }}
@@ -186,6 +199,7 @@ jobs:
           set -euo pipefail
           bash deployment/upgrade_rehearsal.sh 2>&1 | tee upgrade-rehearsal.log
           grep -q 'Existing addon upgrade, native records, filestore and old request replay passed' upgrade-rehearsal.log
+          grep -q 'Synthetic migration failure rollback to prior image, database and filestore passed' upgrade-rehearsal.log
       - name: Sample running container resource use
         run: docker stats --no-stream
       - name: Save verification evidence
@@ -207,6 +221,7 @@ jobs:
             sales-audit.log
             purchasing-concurrency.log
             upgrade-rehearsal.log
+            postgres-image.txt
             browser-evidence/
           if-no-files-found: error
           retention-days: 7
@@ -217,7 +232,9 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
         with:
           name: verified-image
-          path: verified-image.tar.gz
+          path: |
+            verified-image.tar.gz
+            postgres-image.txt
           retention-days: 1
           if-no-files-found: error
       - name: Clean up test database
@@ -252,10 +269,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path src-tauri/Cargo.toml --release --locked --test updater
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo tauri build --bundles nsis -- --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git diff --exit-code -- src-tauri/Cargo.lock
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*.exe')
+          if ($installers.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
+          Write-Host "Installer bytes: $($installers[0].Length)"
+          if ($installers[0].Length -ge 15000000) { throw 'Installer exceeds 15 MB budget' }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-test-installer
@@ -307,6 +330,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git diff --exit-code -- src-tauri/Cargo.lock
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*.exe')
+          if ($installers.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
+          Write-Host "Installer bytes: $($installers[0].Length)"
+          if ($installers[0].Length -ge 15000000) { throw 'Installer exceeds 15 MB budget' }
           python ../deployment/update_manifest.py
       - uses: actions/upload-artifact@v4
         with:
@@ -318,6 +345,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
     needs: [checks, windows, signed-windows]
     environment: release
+    concurrency:
+      group: saturday-release-publication
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -353,9 +383,14 @@ jobs:
           test "$(docker image inspect saturday-operations:local --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker tag saturday-operations:local "$image:$version"
+          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           docker push "$image:$version"
           digest=$(docker image inspect "$image:$version" --format '{{index .RepoDigests 0}}')
           test -n "$digest"
           printf '%s\n' "$digest" > release-output/image-digest.txt
+          test -s postgres-image.txt
+          grep -Ex '(docker.io/library/)?postgres@sha256:[0-9a-f]{64}' postgres-image.txt
+          cp postgres-image.txt release-output/postgres-image.txt
           (cd release-output && sha256sum * > SHA256SUMS)
+          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Saturday OS $version" --notes "Verified commit: $GITHUB_SHA. Review acceptance, installer and digest before publishing or deploying." release-output/*

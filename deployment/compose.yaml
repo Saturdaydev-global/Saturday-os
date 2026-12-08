@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:${POSTGRES_IMAGE_DIGEST:?Set verified PostgreSQL digest hex}
     environment:
       POSTGRES_DB: postgres
       POSTGRES_USER: odoo
