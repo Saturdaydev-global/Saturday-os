@@ -4,6 +4,7 @@ import {Production} from './features/production/Production';
 import {Sales} from './features/sales/Sales';
 import {Purchasing} from './features/purchasing/Purchasing';
 import {Employees} from './features/employees/Employees';
+import {AttendanceHistory} from './features/employees/AttendanceHistory';
 import {Wages} from './features/employees/Wages';
 import {isOnline,subscribeToConnection} from './connection';
 import {createRoot} from 'react-dom/client';
@@ -163,6 +164,7 @@ function App(){
   };
  },[]);
  const params=new URLSearchParams(location.search);
+ if(location.pathname==='/sat/employees/attendance-history')return <AttendanceHistory online={environment.online}/>;
  if(location.pathname==='/sat/employees/wages')return <Wages/>;
  if(location.pathname==='/sat/employees')return <Employees/>;
  if(params.has('production'))return <Production/>;

@@ -25,4 +25,9 @@
         <field name="model_id" ref="model_sat_employee_payment_match"/>
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
+    <record id="attendance_correction_company_rule" model="ir.rule">
+        <field name="name">Attendance corrections: company isolation</field>
+        <field name="model_id" ref="model_sat_attendance_correction"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
 </odoo>
