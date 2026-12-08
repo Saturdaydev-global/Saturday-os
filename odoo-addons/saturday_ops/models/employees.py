@@ -80,8 +80,13 @@ class Attendance(models.Model):
         # Acquire the employee write before native attendance/overtime writes.
         # Otherwise two corrections can lock different attendance rows and
         # deadlock while Odoo recomputes the same employee's overtime lines.
-        employees.check_access('read')
-        for employee in employees.sorted('id'):
+        # Native HR search falls back to hr.employee.public for attendance
+        # officers who do not have private HR read permission.
+        visible = self.env['hr.employee'].with_context(active_test=False).search([
+            ('id', 'in', employees.ids)])
+        if set(visible.ids) != set(employees.ids):
+            raise AccessError('Employee is not accessible.')
+        for employee in visible.sorted('id'):
             employee._sat_touch_attendance()
 
     def _sat_check_active(self):
