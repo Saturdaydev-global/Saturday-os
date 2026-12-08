@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {AppShell} from './components/AppShell';
+import {Dashboard} from './features/dashboard/Dashboard';
 import {Production} from './features/production/Production';
 import {Sales} from './features/sales/Sales';
 import {Purchasing} from './features/purchasing/Purchasing';
@@ -173,6 +174,7 @@ function App(){
  if(params.has('production'))return <Production/>;
  if(params.get('area')==='purchasing')return <Purchasing/>;
  if(params.get('view')==='sales')return <AppShell offline={!environment.online} active="sales"><Sales/></AppShell>;
+ if(params.get('view')==='dashboard')return <AppShell offline={!environment.online} active="dashboard"><Dashboard {...environment}/></AppShell>;
  return <AppShell offline={!environment.online}><StockFinder {...environment}/></AppShell>;
 }
 createRoot(document.getElementById('root')!).render(<><PwaUpdateNotice/><App/></>);
