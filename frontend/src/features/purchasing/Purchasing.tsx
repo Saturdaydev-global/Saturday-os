@@ -1,3 +1,4 @@
+import {ReportExport} from '../../components/ReportExport';
 import {OperationsNav} from '../../components/OperationsNav';
 import React, {useEffect, useState} from 'react';
 import {get, type Named} from '../../api';
@@ -67,6 +68,7 @@ function MaterialReport({warehouseId, refresh}: {warehouseId: number; refresh: n
     {error && <p role="alert" className="error">{error}</p>}
     {!report && !error && <p role="status">Loading movements…</p>}
     {report && <>
+      <ReportExport title="Material movements" filename={`material-movements-${report.day}-page-${page}.csv`} headers={["Material","Reference","From","To","Lot","Quantity","Unit"]} rows={report.rows.map(row=>[row.name,row.reference,row.source,row.destination,row.lot,row.quantity,row.unit])}/>
       <div className="table-wrap" role="region" aria-label="Daily material movements table" tabIndex={0}><table aria-label="Daily material movements">
         <thead><tr><th>Material</th><th>Reference</th><th>From</th><th>To</th><th>Lot</th><th className="number">Quantity</th></tr></thead>
         <tbody>{report.rows.map(row => <tr key={row.id}>

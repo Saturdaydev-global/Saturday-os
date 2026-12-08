@@ -1,3 +1,4 @@
+import {ReportExport} from '../../components/ReportExport';
 import {useEffect,useState,useRef,type FormEvent} from 'react';
 import {get,type Named} from '../../api';
 
@@ -147,7 +148,7 @@ export function Expenses({canPurchase,purchasingRevision}:{canPurchase:boolean;p
      <label>Payment date<input required type="date" value={payDate} onChange={e=>setPayDate(e.target.value)}/></label>
      <label>Unique voucher / cheque reference<input required maxLength={80} value={voucher} onChange={e=>setVoucher(e.target.value)}/></label>
      <button type="submit">Record payment</button></fieldset></form>}
-    <h4>Payment history</h4><div className="table-wrap"><table><thead><tr><th>Date</th><th>Voucher</th><th>Method</th><th>Payment amount</th><th>State</th></tr></thead><tbody>
+    <h4>Payment history</h4><div className="table-wrap" role="region" aria-label="Supplier bill payment history table" tabIndex={0}><table aria-label="Supplier bill payment history"><thead><tr><th>Date</th><th>Voucher</th><th>Method</th><th>Payment amount</th><th>State</th></tr></thead><tbody>
      {bill.payments?.map(p=><tr key={p.id}><td>{p.date}</td><td>{p.reference}</td><td>{p.method}</td><td>{amount(p.currency,p.amount)}</td><td>{p.state} · {p.reconciled?'Reconciled':'Linked'}</td></tr>)}
      {!bill.payments?.length&&<tr><td colSpan={5}>No linked payments.</td></tr>}
     </tbody></table></div><p className="small">Amounts are full native payment values.</p>
@@ -158,14 +159,14 @@ export function Expenses({canPurchase,purchasingRevision}:{canPurchase:boolean;p
     <label>Utility filter<select value={utilityFilter} onChange={e=>{setUtilityFilter(+e.target.value);setPage(1)}}><option value={0}>All supplier bills</option>{options.accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     {options.canConfigure&&<label>Posted invoice date<input type="date" value={day} onChange={e=>{setDay(e.target.value);setPage(1)}}/></label>}
    </div>
-   {bills?<><div className="table-wrap"><table aria-label="Vendor bill history"><thead><tr><th>Bill / supplier</th><th>Utility / month</th><th>Issued / due</th><th>Total</th><th>Outstanding</th><th>State</th><th></th></tr></thead><tbody>
+   {bills?<><ReportExport title="Vendor bills" filename={`vendor-bills-${day||"filtered"}-page-${page}.csv`} headers={["Bill","Supplier","Reference","Utility","Month","Issued","Due","Currency","Total","Outstanding","State","Payment"]} rows={bills.rows.map(b=>[b.name,b.supplier,b.reference,b.utility,b.month,b.date,b.due,b.currency,b.total,b.outstanding,b.state,b.paymentState])}/><div className="table-wrap" role="region" aria-label="Vendor bill history table" tabIndex={0}><table aria-label="Vendor bill history"><thead><tr><th>Bill / supplier</th><th>Utility / month</th><th>Issued / due</th><th>Total</th><th>Outstanding</th><th>State</th><th></th></tr></thead><tbody>
     {bills.rows.map(b=><tr key={b.id}><td>{b.name}<br/>{b.supplier}<br/>{b.reference}</td><td>{b.utility||'—'} {b.month}</td><td>{b.date}<br/>{b.due}</td><td>{amount(b.currency,b.total)}</td><td>{amount(b.currency,b.outstanding)}</td><td>{b.state} / {b.paymentState}</td><td><button type="button" disabled={busy} className="secondary" onClick={()=>void open(b.id)}>Open</button></td></tr>)}
     {!bills.rows.length&&<tr><td colSpan={7}>No matching bills.</td></tr>}
    </tbody></table></div><div className="pagination"><button type="button" className="secondary" disabled={page===1} onClick={()=>setPage(n=>n-1)}>Previous bills</button><span>Page {page}</span><button type="button" className="secondary" disabled={!bills.more} onClick={()=>setPage(n=>n+1)}>Next bills</button></div></>:<p role="status">Loading vendor bills…</p>}
    {options.canConfigure&&<section>
     <h3>Daily supplier payments</h3><label>Payment report date<input type="date" value={paymentDay} onChange={e=>{setPaymentDay(e.target.value);setPaymentPage(1)}} required/></label>
     <p className="small">Native outbound vendor payments by payment date. In-process payments are not confirmed bank settlement.</p>
-    {dailyPayments?<><div className="table-wrap"><table aria-label="Daily supplier payments"><thead><tr><th>Supplier</th><th>Voucher</th><th>Journal / method</th><th>Amount</th><th>State</th></tr></thead><tbody>
+    {dailyPayments?<><ReportExport title="Supplier payments" filename={`supplier-payments-${paymentDay}-page-${paymentPage}.csv`} headers={["Supplier","Voucher","Journal","Method","Currency","Amount","State"]} rows={dailyPayments.rows.map(p=>[p.supplier,p.reference,p.journal,p.method,p.currency,p.amount,p.state])}/><div className="table-wrap" role="region" aria-label="Daily supplier payments table" tabIndex={0}><table aria-label="Daily supplier payments"><thead><tr><th>Supplier</th><th>Voucher</th><th>Journal / method</th><th>Amount</th><th>State</th></tr></thead><tbody>
       {dailyPayments.rows.map(p=><tr key={p.id}><td>{p.supplier}</td><td>{p.reference}</td><td>{p.journal} · {p.method}</td><td>{amount(p.currency,p.amount)}</td><td>{p.state}</td></tr>)}
       {!dailyPayments.rows.length&&<tr><td colSpan={5}>No supplier payments on this date.</td></tr>}
     </tbody></table></div><div className="pagination"><button type="button" className="secondary" disabled={paymentPage===1} onClick={()=>setPaymentPage(n=>n-1)}>Previous payments</button><span>Page {paymentPage}</span><button type="button" className="secondary" disabled={!dailyPayments.more} onClick={()=>setPaymentPage(n=>n+1)}>Next payments</button></div></>:<p role="status">Loading payment report…</p>}
