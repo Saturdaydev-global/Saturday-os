@@ -15,3 +15,6 @@ tauri-plugin-dialog = { version = "=2.8.4", default-features = false }
 [profile.release]
 strip = true
 lto = "thin"
+
+[dev-dependencies]
+tauri = { version = "=2.13.0", features = ["test"] }
