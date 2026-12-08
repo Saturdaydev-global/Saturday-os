@@ -6,7 +6,7 @@ from threading import Barrier
 from uuid import uuid4
 
 from psycopg2.errors import SerializationFailure, UniqueViolation
-from odoo import Command, api
+from odoo import Command, api, fields
 from odoo.exceptions import ValidationError
 from odoo.tests.common import new_test_user
 
@@ -97,6 +97,40 @@ class HRIntegrity(unittest.TestCase):
             current = self.environment(cr)
             self.assertEqual(current['hr.attendance'].search_count([
                 ('employee_id', '=', self.employee), ('check_in', '>=', '2024-01-03 00:00:00')]), 1)
+
+    def test_concurrent_attendance_corrections(self):
+        with registry.cursor() as cr:
+            current = self.environment(cr)
+            records = current['hr.attendance'].create([
+                {'employee_id': self.employee, 'check_in': '2024-01-04 02:00:00', 'check_out': '2024-01-04 03:00:00'},
+                {'employee_id': self.employee, 'check_in': '2024-01-04 06:00:00', 'check_out': '2024-01-04 07:00:00'}])
+            ids = records.ids
+            cr.commit()
+
+        keys = [str(uuid4()), str(uuid4())]
+        values = [('2024-01-04 02:00:00', '2024-01-04 05:30:00'),
+                  ('2024-01-04 04:30:00', '2024-01-04 07:00:00')]
+
+        def correct(current, index):
+            record = current['hr.attendance'].browse(ids[index])
+            start, end = map(fields.Datetime.to_datetime, values[index])
+            current['sat.attendance.correction']._correct(
+                record, keys[index], 'Approved synthetic contention correction', start, end)
+
+        outcomes = self.race(lambda e: correct(e, 0), lambda e: correct(e, 1),
+            lambda e: e['hr.attendance'].browse(ids).read(['check_in', 'check_out']))
+        loser = 1 if outcomes[0] == 'committed' else 0
+        with registry.cursor() as cr:
+            current = self.environment(cr)
+            records = current['hr.attendance'].browse(ids).sorted('check_in')
+            self.assertLessEqual(records[0].check_out, records[1].check_in)
+            audit = current['sat.attendance.correction'].search([('employee_id', '=', self.employee)])
+            self.assertEqual(len(audit), 1)
+            self.assertEqual(audit.reference, keys[1 - loser])
+            with self.assertRaises(ValidationError), cr.savepoint():
+                correct(current, loser)
+            self.assertEqual(current['sat.attendance.correction'].search_count([
+                ('employee_id', '=', self.employee)]), 1)
 
     def test_grouped_payment_contention_and_readback(self):
         with registry.cursor() as cr:
@@ -214,6 +248,6 @@ class HRIntegrity(unittest.TestCase):
 
 
 result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(HRIntegrity))
-if not result.wasSuccessful() or result.testsRun != 3:
+if not result.wasSuccessful() or result.testsRun != 4:
     raise SystemExit(1)
 print('Independent committed HR integrity passed')

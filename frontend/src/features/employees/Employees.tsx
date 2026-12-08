@@ -23,10 +23,10 @@ export function Employees(){
   const [online,setOnline]=useState(navigator.onLine);
   const submitting=useRef(false);
   useEffect(()=>{
+    if(!online)return;
     const controller=new AbortController();
     setData(undefined);
     setError('');
-    if(!online)return;
     const params=new URLSearchParams({query,page:String(page)});
     if(day)params.set('day',day);
     fetch('/sat/api/employees?'+params,{credentials:'same-origin',cache:'no-store',signal:controller.signal})
