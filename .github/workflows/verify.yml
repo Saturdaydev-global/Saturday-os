@@ -46,6 +46,8 @@ jobs:
       - name: Measure compressed frontend
         run: python deployment/bundle_size.py
       - run: python -m compileall -q odoo-addons deployment
+      - name: Test restore manifest guard
+        run: bash deployment/test_restore_manifest.sh
       - name: Validate production Compose configuration
         env:
           SATURDAY_IMAGE_DIGEST: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
@@ -183,6 +185,7 @@ jobs:
           set -euo pipefail
           bash deployment/upgrade_rehearsal.sh 2>&1 | tee upgrade-rehearsal.log
           grep -q 'Existing addon upgrade, native records, filestore and old request replay passed' upgrade-rehearsal.log
+          grep -q 'Synthetic migration failure rollback to prior image, database and filestore passed' upgrade-rehearsal.log
       - name: Sample running container resource use
         run: docker stats --no-stream
       - name: Save verification evidence
