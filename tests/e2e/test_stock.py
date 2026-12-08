@@ -232,6 +232,12 @@ class StockAcceptance(unittest.TestCase):
             page.reload()
             expect(page.get_by_role("heading", name="No connection")).to_be_visible()
             expect(page.get_by_text("Available stock", exact=True)).to_have_count(0)
+            for path in ("/sat/employees", "/sat/employees/directory",
+                         "/sat/employees/attendance-history", "/sat/employees/wages", "/sat/"):
+                page.goto(path)
+                expect(page.get_by_role("heading", name="No connection")).to_be_visible()
+                expect(page.get_by_role("button", name="Try again")).to_be_visible()
+                expect(page.get_by_text("Available stock", exact=True)).to_have_count(0)
         page.get_by_role("button", name="Try again").click()
         expect(page.get_by_role("heading", name="Stock finder")).to_be_visible()
 
