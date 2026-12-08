@@ -192,6 +192,14 @@ class EmployeeSettlement(models.Model):
     paid_cents = fields.Integer()
     voided = fields.Boolean(readonly=True, default=False)
     payment_match_ids = fields.One2many('sat.employee.payment.match', 'settlement_id', readonly=True)
+    additional_payment_match_ids = fields.Many2many(
+        'sat.employee.payment.match', 'sat_employee_payment_match_extra_rel',
+        'settlement_id', 'match_id', readonly=True)
+
+    def _payment_matches(self):
+        self.ensure_one()
+        return self.payment_match_ids | self.additional_payment_match_ids
+
     advance_id = fields.Many2one('sat.employee.advance', ondelete='restrict', check_company=True, index=True)
     deduction_cents = fields.Integer()
     _unique_reference = models.Constraint(
@@ -239,7 +247,7 @@ class EmployeeSettlement(models.Model):
                 'wage_id': wage.id, 'company_id': company.id, 'employee_id': wage.employee_id.id,
                 'day': payment_day, 'reference': reference(vals.get('reference')),
                 'paid_cents': paid, 'advance_id': advance.id or False, 'deduction_cents': deduction,
-                'voided': False, 'payment_match_ids': [],
+                'voided': False, 'payment_match_ids': [], 'additional_payment_match_ids': [],
             })
         return result
 
