@@ -150,6 +150,7 @@ class HRAcceptance(unittest.TestCase):
                 page.get_by_label("Approved daily wage (LKR)").fill("100")
                 page.route("**/sat/api/employees/wages/intent/commit", lost)
                 page.get_by_role("button", name="Save record").click()
+                expect(page.get_by_role("alert")).to_be_visible()
                 expect(page.get_by_text("Last salary request confirmed:", exact=False)).to_be_visible()
                 self.assertEqual(len(self.report(context, f["employee"])["wages"]), 2)
             finally:
@@ -187,7 +188,7 @@ class HRAcceptance(unittest.TestCase):
                 self.assertEqual(report["advances"][0]["remaining"], 1025)
                 self.assertEqual(len(report["settlements"]), 2)
 
-                page.get_by_role("row").filter(has_text=advance_ref).filter(has=page.get_by_role("button", name="Match payment")).get_by_role("button", name="Match payment").click()
+                page.get_by_role("table", name="Advances", exact=True).get_by_role("row").filter(has_text=advance_ref).get_by_role("button", name="Match payment").click()
                 page.get_by_label("Odoo payment number").fill(f["advance_number"])
                 save(page, "Verify payment")
                 first = page.get_by_role("row").filter(has_text="HR-PAY-A-" + suffix)

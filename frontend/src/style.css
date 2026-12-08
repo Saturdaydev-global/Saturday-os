@@ -2,3 +2,27 @@
 
 .pagination{flex-wrap:wrap}
 @media(max-width:400px){.filters{grid-template-columns:minmax(0,1fr)}header{flex-wrap:wrap}}
+
+/* Approved brand palette; derived control tokens are described in design/direction.md. */
+:root{
+ --color-background:#FCFCF9;--color-text:#1F2421;--color-muted:#6B726E;
+ --color-olive:#4A6352;--color-accent:#C85A32;--color-action:#B34B29;
+}
+body{background:var(--color-background);color:var(--color-text)}
+main,fieldset,label{min-width:0}
+aside{background:var(--color-background)}
+.nav{border-radius:999px;min-height:44px;display:flex;align-items:center}
+.nav.active{background:#F5E4DC;color:var(--color-text);border-inline-start:4px solid var(--color-accent)}
+.secondary{background:var(--color-background);color:var(--color-text);border:1px solid var(--color-muted);border-radius:999px;min-height:44px}
+.secondary[type=submit]:not(:disabled){background:var(--color-action);color:var(--color-background);border-color:var(--color-action)}
+.secondary:disabled{background:#EFEFEB;color:var(--color-muted);opacity:1}
+input,select{background:var(--color-background);color:var(--color-text);border:1px solid var(--color-muted);border-radius:10px;min-height:44px}
+input[type=checkbox]{width:20px;height:20px;min-height:20px;accent-color:var(--color-action)}
+.choice{display:flex;align-items:center;gap:12px;min-height:44px}
+.small{color:var(--color-muted)}
+.answer strong,.positive{color:var(--color-olive)}
+.skip-link{background:var(--color-background)}
+:where(a,button,input,select,[tabindex]):focus-visible{outline:2px solid var(--color-text);outline-offset:2px}
+.table-wrap{max-width:100%;border-radius:12px}
+@media(min-width:701px){.shell>aside{margin:16px 0 16px 12px;border:1px solid #D7D9D3;border-radius:20px;min-width:0}}
+@media(max-width:700px){.shell>aside nav{flex-wrap:wrap}.shell>aside{gap:4px}.list-header{flex-wrap:wrap}}
