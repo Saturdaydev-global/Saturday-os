@@ -86,7 +86,7 @@ export function Employees(){
     {intentError&&<p role="alert" className="error">{intentError}</p>}
     {pending&&<section><p role="status">Unconfirmed {pending.attendance===null?'arrival':'departure'}. Retry this request before entering another.</p><button className="secondary" disabled={busy||!online||!intentReady} onClick={()=>void mark(pending)}>Retry attendance</button></section>}
     {!data&&!error&&<p role="status">Loading employees…</p>}
-    {data&&<><div className="list-header"><h2>Mark attendance</h2>{data.canManageEmployees&&<a href="/odoo">Manage employee records ↗</a>}</div>
+    {data&&<><div className="list-header"><h2>Mark attendance</h2>{data.canRecordWages&&<a href="/sat/employees/directory">Manage employee records</a>}</div>
     <div className="table-wrap"><table><thead><tr><th>Employee</th><th>Status now</th><th>Action</th></tr></thead><tbody>{data.rows.map(e=><tr key={e.id}><td>{e.name}</td><td>{e.openId?'Present':'Not checked in'}</td><td><button className="secondary" disabled={busy||!online||!intentReady||!!pending} onClick={()=>void mark({employee:e.id,attendance:e.openId,key:crypto.randomUUID()})} aria-label={(e.openId?'Record departure for ':'Record arrival for ')+e.name}>{e.openId?'Departure':'Arrival'}</button></td></tr>)}{!data.rows.length&&<tr><td colSpan={3}>No employees found.</td></tr>}</tbody></table></div>
     <div className="pagination"><button className="secondary" disabled={busy||page===1} onClick={()=>{setData(undefined);setPage(p=>p-1)}}>Previous</button><span>Page {page}</span><button className="secondary" disabled={busy||page*50>=data.count} onClick={()=>{setData(undefined);setPage(p=>p+1)}}>Next</button></div>
     <div className="list-header"><h2>Attendance history — {data.day}</h2></div>
