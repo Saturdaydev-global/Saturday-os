@@ -16,8 +16,17 @@ class Attendance(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        self.check_access('create')
+        employee_model = self.env['hr.employee']
+        default_employee = None
+        if any('employee_id' not in vals for vals in vals_list):
+            default_employee = self.default_get(['employee_id']).get('employee_id')
+        vals_list = [dict(vals, employee_id=default_employee) if 'employee_id' not in vals else vals
+                     for vals in vals_list]
+        employees = employee_model.browse(list({vals['employee_id'] for vals in vals_list if vals.get('employee_id')}))
+        self._sat_serialize_employees(employees)
         records = super().create(vals_list)
-        records._sat_check_and_touch(records.employee_id)
+        records._sat_check_active()
         return records
 
     def write(self, vals):
@@ -56,17 +65,28 @@ class Attendance(models.Model):
 
     def _sat_write_times(self, vals):
         relevant = bool({'employee_id', 'check_in', 'check_out'} & set(vals))
-        previous = self.employee_id if relevant else self.env['hr.employee']
+        if relevant:
+            self.check_access('write')
+            employees = self.employee_id
+            if vals.get('employee_id'):
+                employees |= self.env['hr.employee'].browse(vals['employee_id'])
+            self._sat_serialize_employees(employees)
         result = super().write(vals)
         if relevant:
-            self._sat_check_and_touch(previous | self.employee_id)
+            self._sat_check_active()
         return result
 
-    def _sat_check_and_touch(self, employees):
-        if any(not record.check_out and not record.employee_id.active for record in self):
-            raise ValidationError('An inactive employee cannot have open attendance.')
+    def _sat_serialize_employees(self, employees):
+        # Acquire the employee write before native attendance/overtime writes.
+        # Otherwise two corrections can lock different attendance rows and
+        # deadlock while Odoo recomputes the same employee's overtime lines.
+        employees.check_access('read')
         for employee in employees.sorted('id'):
             employee._sat_touch_attendance()
+
+    def _sat_check_active(self):
+        if any(not record.check_out and not record.employee_id.active for record in self):
+            raise ValidationError('An inactive employee cannot have open attendance.')
 
 
 class Employee(models.Model):
@@ -79,8 +99,9 @@ class Employee(models.Model):
 
     def _sat_touch_attendance(self):
         self.ensure_one()
-        # Internal consistency marker only, after native attendance ACLs have
-        # authorized the mutation. No elevated business data is returned.
+        # Internal consistency marker only, after attendance access checks.
+        # Native create rules still apply to the insert in the same transaction.
+        # No elevated business data is returned.
         employee = self.sudo()
         super(Employee, employee).write({'sat_attendance_revision': employee.sat_attendance_revision + 1})
         employee.flush_recordset(['sat_attendance_revision'])

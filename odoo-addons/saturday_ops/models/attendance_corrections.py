@@ -38,8 +38,9 @@ class AttendanceCorrection(models.Model):
                     existing.after_in != arrival or existing.after_out != departure):
                 raise ValidationError('Correction reference already used for different details.')
             return existing
-        if not attendance.try_lock_for_update():
-            raise ValidationError('Attendance is being updated. Refresh and retry.')
+        attendance.check_access('write')
+        # The native write takes the employee serialization marker first.
+        # Do not lock an individual attendance ahead of that marker.
         now = fields.Datetime.now()
         if not arrival or arrival > now or (departure and (departure <= arrival or departure > now)):
             raise ValidationError('Enter a valid past arrival and later departure.')

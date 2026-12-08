@@ -134,8 +134,8 @@ class SaturdayEmployees(http.Controller):
                 if not attendance:
                     raise NotFound('Attendance not found.')
                 if not attendance.check_out:
-                    if not attendance.try_lock_for_update():
-                        raise Conflict('Attendance is being updated. Retry.')
+                    # Native write serializes on the employee before attendance
+                    # and overtime rows; avoid an inverted lock order here.
                     attendance.write({'check_out': fields.Datetime.now()})
             else:
                 raise BadRequest('Select arrival or departure.')
