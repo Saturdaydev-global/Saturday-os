@@ -13,6 +13,7 @@ import {createRoot} from 'react-dom/client';
 import {get,type Catalog,type Attribute,type StockResult} from './api';
 import {stockQuery,canFulfil,formatQuantity} from './domain';
 import {stockCheckKey,currentStockCheck,remainingStockFreshness,readWithDeadline,type StockCheck} from './stock-check';
+import {PwaUpdateNotice} from './components/PwaUpdateNotice';
 import './style.css';
 
 interface Environment {
@@ -176,5 +177,4 @@ function App(){
  if(params.get('view')==='dashboard')return <AppShell offline={!environment.online} active="dashboard"><Dashboard {...environment}/></AppShell>;
  return <AppShell offline={!environment.online}><StockFinder {...environment}/></AppShell>;
 }
-createRoot(document.getElementById('root')!).render(<App/>);
-if('serviceWorker' in navigator && location.pathname.startsWith('/sat/')) navigator.serviceWorker.register('/sat/sw.js',{scope:'/sat/'}).catch(console.warn);
+createRoot(document.getElementById('root')!).render(<><PwaUpdateNotice/><App/></>);
