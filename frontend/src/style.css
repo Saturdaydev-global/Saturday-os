@@ -37,3 +37,6 @@ input[type=checkbox]{width:20px;height:20px;min-height:20px;accent-color:var(--c
 
 .mobile-stock-shortcut{display:none}
 @media(max-width:700px){.mobile-stock-shortcut{display:flex}.operations-nav.expanded .stock-nav-link{display:none}}
+
+.pwa-update-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 20px;background:#F5E4DC;border-bottom:1px solid var(--color-muted)}
+.pwa-update-notice p{margin:0;flex:1 1 240px}
