@@ -6,3 +6,4 @@ from . import employees
 from . import employee_wages
 from . import expenses
 from . import employee_directory
+from . import attendance_history
