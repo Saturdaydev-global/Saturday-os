@@ -200,6 +200,7 @@ jobs:
             independent-qa.log
             sales-concurrency.log
             employee-allocations.log
+            hr-integrity.log
             factory-journey.log
             factory-audit.log
             operator-journeys.log
