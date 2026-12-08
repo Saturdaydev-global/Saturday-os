@@ -8,6 +8,8 @@ type Correction={id:number;kind:Kind;reference:string;reason:string;before:strin
 type Review={mode:'correct'|'verify';kind:Kind;id:number;label:string};
 type Report={employees:Employee[];employeesTruncated:boolean;csrf:string;wages:Wage[];advances:Advance[];settlements:Settlement[];outstanding:number;count:number;advanceCount:number;settlementCount:number;openWages:Wage[];openAdvances:Advance[];corrections:Correction[];correctionCount:number;unmatchedAdvances:number;unmatchedPayments:number;canVerify:boolean};
 type Kind='wage'|'advance'|'settlement';
+type SalaryIntent={key:string;action:string;state:'pending'|'done'|'rejected';employee:string;receiptId:number|null;error:string|null;payload:Record<string,string>|null};
+type IntentStatus={scope:string;csrf:string;intent:SalaryIntent|null};
 const money=(cents:number)=>new Intl.NumberFormat('en-LK',{style:'currency',currency:'LKR'}).format(cents/100);
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Colombo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 
@@ -33,6 +35,42 @@ export function Wages(){
   const [error,setError]=useState('');
   const [message,setMessage]=useState('');
   const submitting=useRef(false);
+  const [intentStatus,setIntentStatus]=useState<IntentStatus>();
+  const [online,setOnline]=useState(navigator.onLine);
+  const [intentRevision,setIntentRevision]=useState(0);
+  useEffect(()=>{
+    const update=()=>setOnline(navigator.onLine);
+    window.addEventListener('online',update);window.addEventListener('offline',update);
+    return ()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update)};
+  },[]);
+  useEffect(()=>{
+    const controller=new AbortController();setIntentStatus(undefined);
+    if(!online)return;
+    fetch('/sat/api/employees/wages/intent',{credentials:'same-origin',cache:'no-store',signal:controller.signal})
+      .then(async r=>{if(!r.ok||r.redirected||!r.headers.get('content-type')?.includes('application/json'))throw Error('Could not check pending salary requests. Sign in or refresh.');return r.json() as Promise<IntentStatus>})
+      .then(r=>{if(!controller.signal.aborted)setIntentStatus(r)})
+      .catch(e=>{if(!controller.signal.aborted)setError(e.message)});
+    return ()=>controller.abort();
+  },[online,intentRevision]);
+  const blocked=!online||!intentStatus||intentStatus.intent?.state==='pending';
+  async function commitIntent(status:IntentStatus,key:string){
+    const body=new URLSearchParams({csrf_token:status.csrf,account_scope:status.scope,request_key:key});
+    const r=await fetch('/sat/api/employees/wages/intent/commit',{method:'POST',credentials:'same-origin',cache:'no-store',body});
+    if(!r.ok||r.redirected||!r.headers.get('content-type')?.includes('application/json'))throw Error('Salary result not confirmed. Refresh and retry the saved request.');
+    const result=await r.json() as {scope:string;intent:SalaryIntent};
+    if(result.scope!==status.scope||result.intent?.key!==key||!['done','rejected'].includes(result.intent.state))throw Error('Salary result not confirmed. Refresh and retry the saved request.');
+    setIntentStatus({...status,intent:result.intent});
+    if(result.intent.state==='rejected'){setError(result.intent.error||'Salary request rejected.');return false}
+    setMessage('Record confirmed. Receipt #'+result.intent.receiptId);setReview(undefined);setReport(undefined);setPage(1);setRevision(n=>n+1);
+    return true;
+  }
+  async function retryIntent(){
+    const status=intentStatus;if(!status?.intent||status.intent.state!=='pending'||!online||submitting.current)return;
+    submitting.current=true;setBusy(true);setError('');setMessage('');
+    try{await commitIntent(status,status.intent.key)}
+    catch(e){setError(e instanceof Error?e.message:'Salary result not confirmed.')}
+    finally{submitting.current=false;setBusy(false);setIntentRevision(n=>n+1)}
+  }
   useEffect(()=>{
     const controller=new AbortController();
     setReport(undefined);
@@ -48,36 +86,40 @@ export function Wages(){
   },[query,employee,page,revision,start,end]);
   async function save(event:FormEvent<HTMLFormElement>, action?:Review){
     event.preventDefault();
-    if(!report||!employee||submitting.current)return;
+    if(!report||!employee||submitting.current||blocked||!intentStatus)return;
     const form=event.currentTarget;
     const body=new URLSearchParams();
     for(const [key,value] of new FormData(form))if(typeof value==='string')body.set(key,value);
-    body.set('kind',action?.kind??kind);if(action)body.set('record_id',String(action.id));body.set('employee_id',String(employee));body.set('csrf_token',report.csrf);
+    body.set('kind',action?.kind??kind);if(action)body.set('record_id',String(action.id));body.set('employee_id',String(employee));body.set('csrf_token',intentStatus.csrf);
     submitting.current=true;setBusy(true);setError('');setMessage('');
     try{
-      const response=await fetch('/sat/api/employees/wages/'+(action?.mode??'record'),{method:'POST',credentials:'same-origin',body});
-      if(!response.headers.get('content-type')?.includes('application/json'))throw new Error('Record not confirmed. Refresh and retry with the same details.');
-      const result:unknown=await response.json();
-      if(!response.ok){
-        const text=typeof result==='object'&&result!==null&&'error' in result&&typeof result.error==='string'?result.error:'Record not confirmed. Refresh and retry with the same details.';
-        throw new Error(text);
-      }
-      if(typeof result!=='object'||result===null||!('id' in result)||typeof result.id!=='number')throw new Error('Record not confirmed. Refresh and retry.');
-      form.reset();setReview(undefined);setMessage(action?.mode==='verify'?'Native payment matched.':'Record saved.');setReport(undefined);setPage(1);setRevision(n=>n+1);
+      const key=crypto.randomUUID();
+      body.set('request_key',key);body.set('action',action?.mode??'record');body.set('account_scope',intentStatus.scope);
+      const response=await fetch('/sat/api/employees/wages/intent/stage',{method:'POST',credentials:'same-origin',cache:'no-store',body});
+      if(!response.ok||response.redirected||!response.headers.get('content-type')?.includes('application/json'))throw Error('Salary request not confirmed. Refresh to check for a saved request before trying again.');
+      const staged=await response.json() as {scope:string;intent:SalaryIntent};
+      if(staged.scope!==intentStatus.scope||staged.intent?.key!==key)throw Error('Salary request not confirmed. Refresh to check for a saved request.');
+      setIntentStatus({...intentStatus,intent:staged.intent});
+      if(await commitIntent(intentStatus,key))form.reset();
     }catch(e){setError(e instanceof Error?e.message:'Record not confirmed.')}
-    finally{submitting.current=false;setBusy(false)}
+    finally{submitting.current=false;setBusy(false);setIntentRevision(n=>n+1)}
   }
   const number=(name:string,label:string,required=false)=><label>{label}<input name={name} type="number" min="0" max="10000000" step="0.01" defaultValue={required?'':'0'} required={required}/></label>;
   return <div className="shell"><aside><div className="nav-title">Operations</div><a className="nav" href="/sat/">Stock finder</a><a className="nav" href="/sat/employees">Employees</a><a className="nav active" href="/sat/employees/wages" aria-current="page">Salary records</a><div className="nav-bottom"><a href="/web/session/logout?redirect=/sat/">Sign out</a></div></aside><main>
-    <header><h1>Salary records</h1><button className="secondary" disabled={busy} onClick={()=>{setError('');setReport(undefined);setRevision(n=>n+1)}}>Refresh</button></header>
+    <header><h1>Salary records</h1><button className="secondary" disabled={busy} onClick={()=>{setError('');setReport(undefined);setRevision(n=>n+1);setIntentRevision(n=>n+1)}}>Refresh</button></header>
     <section className="filters"><label>Search employee<input value={query} maxLength={100} disabled={busy} onChange={e=>{setReview(undefined);setQuery(e.target.value);setEmployee(0);setPage(1);setReport(undefined);setError('')}}/></label><label>Employee<select value={employee} disabled={busy||!report} onChange={e=>{setReview(undefined);setEmployee(Number(e.target.value));setPage(1);setReport(undefined);setError('')}}><option value={0}>Select employee</option>{report?.employees.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label><label>Report from<input type="date" value={start} disabled={busy} onChange={e=>{setReport(undefined);setReview(undefined);setError('');setPage(1);setStart(e.target.value)}}/></label><label>Report to<input type="date" value={end} disabled={busy} onChange={e=>{setReport(undefined);setReview(undefined);setError('');setPage(1);setEnd(e.target.value)}}/></label></section>
     {error&&<p role="alert" className="error">{error}</p>}{message&&<p role="status">{message}</p>}
+    {!online&&<p role="status">No connection. Salary changes are disabled.</p>}
+    {online&&!intentStatus&&<p role="status">Checking saved salary requests…</p>}
+    {intentStatus?.intent?.state==='pending'&&<section><h2>Pending salary request</h2><p>{intentStatus.intent.employee} · {intentStatus.intent.action} · {intentStatus.intent.payload?.kind} · {intentStatus.intent.payload?.day||''} · {intentStatus.intent.payload?.reference||intentStatus.intent.payload?.payment_number||''}</p><p className="small">This request is saved securely on the server. Retry the same request before recording anything else.</p><button className="secondary" disabled={busy||!online} onClick={()=>void retryIntent()}>Retry saved salary request</button></section>}
+    {intentStatus?.intent?.state==='done'&&<p role="status">Last salary request confirmed: receipt #{intentStatus.intent.receiptId}.</p>}
+    {intentStatus?.intent?.state==='rejected'&&<p role="status">Last salary request rejected: {intentStatus.intent.error}.</p>}
     {!report&&!error&&<p role="status">Loading salary records…</p>}{report?.employeesTruncated&&<p className="small">Search to find more employees.</p>}
     {!!employee&&report&&<>
       <h2>Recorded outstanding wages (selected dates): {money(report.outstanding)}</h2>
       <p className="small">Balances include recorded amounts, not only reconciled accounting payments. Unmatched in selected dates: {report.unmatchedAdvances} advances, {report.unmatchedPayments} salary payments. Check linked entries marked review.</p>
       <form onSubmit={e=>void save(e)} key={kind+'-'+employee}>
-        <fieldset disabled={busy} style={{border:0,padding:0,margin:0}}>
+        <fieldset disabled={busy||blocked} style={{border:0,padding:0,margin:0}}>
           <section className="filters">
             <label>Record type<select value={kind} onChange={e=>{setKind(e.target.value as Kind);setError('')}}><option value="wage">Daily wage</option><option value="advance">Advance issued</option><option value="settlement">Salary payment / deduction</option></select></label>
             <label>Date<input name="day" type="date" defaultValue={today()} max={today()} required/></label>
@@ -90,7 +132,7 @@ export function Wages(){
       </form>
       {review&&<form key={review.mode+'-'+review.kind+'-'+review.id} onSubmit={e=>void save(e,review)} style={{marginTop:24}}>
         <h2>{review.mode==='verify'?'Match native payment':'Correct recording'} — {review.label}</h2>
-        <fieldset disabled={busy} style={{border:0,padding:0,margin:0}}>
+        <fieldset disabled={busy||blocked} style={{border:0,padding:0,margin:0}}>
           <section className="filters">
             {review.mode==='verify'?<label>Odoo payment number<input name="payment_number" required maxLength={100}/></label>:<>
               <label>Correction reference<input name="reference" required maxLength={100}/></label><label>Reason<input name="reason" required maxLength={500}/></label>

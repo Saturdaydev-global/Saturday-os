@@ -5,3 +5,4 @@ from . import purchasing
 from . import employees
 from . import employee_wages
 from . import expenses
+from . import salary_intent
