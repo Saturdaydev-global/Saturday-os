@@ -50,7 +50,7 @@ class AttendanceCorrection(models.Model):
             raise ValidationError('No attendance change was entered.')
         # Native attendance checks enforce valid times and nonoverlap. The existing
         # database uniqueness index remains authoritative for open attendance.
-        attendance.write({'check_in': arrival, 'check_out': departure})
+        attendance._sat_correct_times(arrival, departure)
         return super().create({
             'company_id': env.company.id, 'employee_id': attendance.employee_id.id,
             'attendance_id': attendance.id, 'reason': reason, 'reference': ref,

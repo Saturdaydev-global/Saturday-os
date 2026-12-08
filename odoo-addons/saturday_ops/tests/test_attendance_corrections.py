@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, ValidationError
 from odoo.tests import HttpCase, tagged
 from odoo.tests.common import new_test_user
 
@@ -55,5 +55,15 @@ class TestAttendanceCorrection(HttpCase):
             evidence.write({'reason': 'Rewrite history'})
         with self.assertRaises(AccessError):
             evidence.unlink()
+        native = attendance.with_user(manager)
+        with self.assertRaises(ValidationError), env.cr.savepoint():
+            native.write({'check_in': '2024-02-01 02:00:00'})
+        with self.assertRaises(ValidationError), env.cr.savepoint():
+            native.with_context(_sat_native_automation=True).write({'check_out': '2024-02-01 11:00:00'})
+        with self.assertRaises(ValidationError), env.cr.savepoint():
+            native.unlink()
+        with self.assertRaises(ValidationError), env.cr.savepoint():
+            employee.unlink()
+        self.assertEqual(str(attendance.check_in), '2024-02-01 02:45:00')
         employee.active = False
         self.assertEqual(self.url_open(url, params=params).json()['count'], 2)
