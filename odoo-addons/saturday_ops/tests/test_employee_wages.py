@@ -201,3 +201,35 @@ class TestEmployeeWages(HttpCase):
             'reason': 'Wrong company', 'base': '1'}).status_code, 400)
         self.assertEqual(self.env['sat.employee.wage'].with_user(self.manager).search_count([
             ('id', '=', foreign_wage.id)]), 0)
+
+    def test_factory_summary_filters_and_exact_current_balances(self):
+        wages = self.env['sat.employee.wage'].with_user(self.manager)
+        advances = self.env['sat.employee.advance'].with_user(self.manager)
+        settlements = self.env['sat.employee.settlement'].with_user(self.manager)
+        first = wages.create({'employee_id': self.employee.id, 'day': '2024-01-02',
+                              'base_cents': 10001, 'overtime_hours': 1, 'overtime_cents': 2001})
+        wages.create({'employee_id': self.employee.id, 'day': '2024-02-02', 'base_cents': 9000})
+        wages.create({'employee_id': self.other.id, 'day': '2024-01-02', 'base_cents': 3000})
+        advance = advances.create({'employee_id': self.employee.id, 'day': '2023-12-01',
+                                   'reference': 'SUMMARY-ADV', 'amount_cents': 5000})
+        settlements.create({'wage_id': first.id, 'day': '2024-02-03', 'reference': 'SUMMARY-PAY',
+                            'paid_cents': 3001, 'advance_id': advance.id, 'deduction_cents': 1001})
+        self.other.active = False
+        self.authenticate(self.manager.login, self.manager.login)
+        params = {'query': 'Wage Worker', 'start': '2024-01-01', 'end': '2024-01-31'}
+        result = self.url_open('/sat/api/employees/wages', params=params)
+        self.assertEqual(result.status_code, 200, result.text)
+        summary = result.json()['summary']
+        self.assertEqual(summary['count'], 2)
+        self.assertEqual(summary['totals'], {'gross': 15002, 'paid': 3001, 'deducted': 1001,
+                                             'outstanding': 11000, 'advanceRemaining': 3999})
+        rows = {row['id']: row for row in summary['rows']}
+        self.assertFalse(rows[self.other.id]['active'])
+        self.assertEqual(rows[self.employee.id]['outstanding'], 8000)
+        next_page = self.url_open('/sat/api/employees/wages', params={**params, 'page': 2}).json()['summary']
+        self.assertEqual(next_page['rows'], [])
+        self.assertEqual(next_page['totals'], summary['totals'])
+        self.assertEqual(self.url_open('/sat/api/employees/wages', params={
+            **params, 'start': '2024-03-01'}).status_code, 400)
+        self.authenticate(self.supervisor.login, self.supervisor.login)
+        self.assertEqual(self.url_open('/sat/api/employees/wages', params=params).status_code, 403)
