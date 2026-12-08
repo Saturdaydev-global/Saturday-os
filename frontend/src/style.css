@@ -26,3 +26,11 @@ input[type=checkbox]{width:20px;height:20px;min-height:20px;accent-color:var(--c
 .table-wrap{max-width:100%;border-radius:12px}
 @media(min-width:701px){.shell>aside{margin:16px 0 16px 12px;border:1px solid #D7D9D3;border-radius:20px;min-width:0}}
 @media(max-width:700px){.shell>aside nav{flex-wrap:wrap}.shell>aside{gap:4px}.list-header{flex-wrap:wrap}}
+
+.mobile-nav-toggle{display:none}
+@media(max-width:700px){
+ .mobile-nav-toggle{display:inline-flex;align-items:center;justify-content:center}
+ .operations-nav{display:none;width:100%}
+ .operations-nav.expanded{display:flex;flex-direction:column;order:3;align-items:stretch}
+ .operations-nav.expanded .nav{width:100%}
+}
