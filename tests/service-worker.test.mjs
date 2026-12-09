@@ -50,3 +50,23 @@ test('API requests, writes, assets and unrelated origins bypass the worker', () 
   ]) assert.equal(w.navigate(path, method, mode), undefined, path);
   assert.equal(w.calls.length, 0);
 });
+
+
+test('gateway outage gives explicit no-connection recovery without caching', async () => {
+  for (const code of [502, 503, 504]) {
+    const w = worker(() => Promise.resolve(new Response('Proxy unavailable', {status: code})));
+    for (const path of ['/sat/', '/sat/?view=dashboard', '/sat/employees/wages']) {
+      const response = await w.navigate(path);
+      assert.equal(response.status, 503);
+      assert.match(await response.text(), /No connection/);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+    }
+  }
+});
+
+test('permission and other application errors remain authoritative', async () => {
+  for (const code of [401, 403, 404, 500]) {
+    const original = new Response('Application response', {status: code});
+    assert.equal(await worker(() => Promise.resolve(original)).navigate('/sat/'), original);
+  }
+});
