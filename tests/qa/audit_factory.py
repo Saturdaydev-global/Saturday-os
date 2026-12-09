@@ -3,6 +3,7 @@ import os
 
 if os.environ.get("SAT_QA_DISPOSABLE") != "1" or env.cr.dbname != "saturday":
     raise RuntimeError("Disposable QA database required")
+full_day = os.environ.get("SAT_QA_FACTORY_FULL_DAY") == "1"
 company = env["res.company"].search([("name", "=", "QA Integrated Factory")])
 assert len(company) == 1
 env = env(context=dict(env.context, allowed_company_ids=[company.id]))
@@ -50,16 +51,53 @@ assert held.sat_batch_lot_id and held.sat_batch_lot_id != lot
 assert not held.sat_release_move_id
 orders = env["sale.order"].search([("partner_id", "=", customer.id)])
 assert len(orders) == 1 and orders.order_line.product_uom_qty == 975
-delivery = orders.picking_ids
+delivery = orders.picking_ids.filtered(lambda p: not p.return_id) if full_day else orders.picking_ids
 assert len(delivery) == 1 and delivery.state == "done"
 assert delivery.move_ids.quantity == 975 and delivery.move_ids.move_line_ids.lot_id == lot
-invoice = orders.invoice_ids
+invoice = orders.invoice_ids.filtered(lambda m: m.move_type == "out_invoice") if full_day else orders.invoice_ids
 assert len(invoice) == 1 and invoice.state == "posted" and invoice.currency_id.name == "LKR"
 assert invoice.amount_total == 97500 and invoice.currency_id.is_zero(invoice.amount_residual)
-payments = env["account.payment"].search([("partner_id", "=", customer.id)])
+payments = env["account.payment"].search([("partner_id", "=", customer.id)] + ([("payment_type", "=", "inbound")] if full_day else []))
 assert len(payments) == 2 and sorted(payments.mapped("amount")) == [47500, 50000]
 assert set(payments.ids) == set(invoice.matched_payment_ids.ids)
 assert len(set(payments.mapped("sat_sale_key"))) == 2 and all(payments.mapped("sat_sale_key"))
 stock = finished.with_context(location=warehouse.lot_stock_id.id)
-assert (stock.qty_available, stock.free_qty) == (0, 0)
-print("Native factory audit passed: received 2000, consumed 1010 + 700, raw 290, produced 1000, scrapped 25, released and dispatched 975, second batch held 700; one vendor bill, one customer invoice, four payments")
+assert (stock.qty_available, stock.free_qty) == ((3, 3) if full_day else (0, 0))
+if full_day:
+    returned = orders.picking_ids.filtered(lambda p: p.return_id == delivery)
+    assert len(returned) == 1 and returned.state == "done"
+    assert returned.move_ids.quantity == 5 and returned.move_ids.move_line_ids.lot_id == lot
+    damage = env["stock.scrap"].search([("origin", "=", returned.name), ("state", "=", "done")])
+    assert len(damage) == 1 and damage.scrap_qty == 2 and damage.lot_id == lot
+    credit = invoice.reversal_move_ids
+    assert len(credit) == 1 and credit.state == "posted" and credit.move_type == "out_refund"
+    assert (credit.amount_total, credit.amount_residual) == (500, 300)
+    assert credit.invoice_line_ids.filtered(lambda l: l.display_type == "product").quantity == 5
+    refund = credit._get_reconciled_payments()
+    assert len(refund) == 1 and refund.payment_type == "outbound" and refund.amount == 200
+    assert env["account.payment"].search_count([("partner_id", "=", customer.id)]) == 3
+    utilities = env["saturday.utility.account"].search([("company_id", "=", company.id)])
+    assert len(utilities) == 9 and len(utilities.filtered(lambda u: u.kind == "water")) == 4
+    utility_bill = env["account.move"].search([("sat_utility_account_id", "in", utilities.ids)])
+    assert len(utility_bill) == 1 and utility_bill.state == "posted"
+    assert (utility_bill.amount_total, utility_bill.amount_residual) == (500, 300)
+    utility_payment = utility_bill._get_reconciled_payments()
+    assert len(utility_payment) == 1 and utility_payment.amount == 200
+    employee = receipt.sat_receiving_employee_id
+    attendance = env["hr.attendance"].search([("employee_id", "=", employee.id)])
+    assert len(attendance) == 1 and attendance.check_out and attendance.check_out >= attendance.check_in
+    wage = env["sat.employee.wage"].search([("employee_id", "=", employee.id)])
+    advance = env["sat.employee.advance"].search([("employee_id", "=", employee.id)])
+    settlement = env["sat.employee.settlement"].search([("employee_id", "=", employee.id)])
+    assert len(wage) == len(advance) == len(settlement) == 1
+    assert (wage.gross_cents, wage.paid_cents, wage.deducted_cents, wage.outstanding_cents) == (115000, 60000, 20000, 35000)
+    assert (advance.amount_cents, advance.remaining_cents) == (20000, 0)
+    assert settlement.advance_id == advance and settlement.wage_id == wage
+    matches = env["sat.employee.payment.match"].search([("company_id", "=", company.id)])
+    assert len(matches) == 2 and matches.filtered(lambda m: m.advance_id == advance).payment_id.amount == 200
+    assert matches.filtered(lambda m: m.settlement_id == settlement).payment_id.amount == 600
+    assert all(m.move_id.state == "posted" and m.payment_id.state == "paid" for m in matches)
+    assert env["account.payment"].search_count([("partner_id", "=", employee.work_contact_id.id)]) == 2
+    print("Native full factory-day audit passed: raw 290, held 700, saleable returned 3, damaged returned 2, credit 300 outstanding, utility 300 outstanding, salary 350 outstanding, attendance closed")
+else:
+    print("Native factory audit passed: received 2000, consumed 1010 + 700, raw 290, produced 1000, scrapped 25, released and dispatched 975, second batch held 700; one vendor bill, one customer invoice, four payments")

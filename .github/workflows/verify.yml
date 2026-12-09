@@ -125,15 +125,18 @@ jobs:
           SAT_QA_DISPOSABLE: '1'
           SAT_QA_PASSWORD: ci-only-independent-qa-password
           SAT_QA_FACTORY_FIXTURE: ${{ runner.temp }}/sat-qa-factory.json
+          SAT_QA_FACTORY_FULL_DAY: '1'
         run: |
           set -euo pipefail
-          docker compose run --rm -T -e SAT_QA_DISPOSABLE -e SAT_QA_PASSWORD odoo odoo shell -d saturday --no-http < tests/qa/seed_factory.py > "$RUNNER_TEMP/sat-qa-factory-seed.log"
+          docker compose run --rm -T -e SAT_QA_DISPOSABLE -e SAT_QA_PASSWORD -e SAT_QA_FACTORY_FULL_DAY odoo odoo shell -d saturday --no-http < tests/qa/seed_factory.py > "$RUNNER_TEMP/sat-qa-factory-seed.log"
           tail -n 1 "$RUNNER_TEMP/sat-qa-factory-seed.log" > "$SAT_QA_FACTORY_FIXTURE"
           python -m json.tool "$SAT_QA_FACTORY_FIXTURE" >/dev/null
           timeout --kill-after=15s 600s python tests/qa/test_factory_journey.py 2>&1 | tee factory-journey.log
           grep -q 'Committed factory journey passed' factory-journey.log
-          docker compose run --rm -T -e SAT_QA_DISPOSABLE odoo odoo shell -d saturday --no-http < tests/qa/audit_factory.py 2>&1 | tee factory-audit.log
-          grep -q 'Native factory audit passed' factory-audit.log
+          docker compose restart odoo
+          timeout 120 bash -c 'until curl -fsS --max-time 3 http://127.0.0.1:8069/web/login >/dev/null; do sleep 2; done'
+          docker compose run --rm -T -e SAT_QA_DISPOSABLE -e SAT_QA_FACTORY_FULL_DAY odoo odoo shell -d saturday --no-http < tests/qa/audit_factory.py 2>&1 | tee factory-audit.log
+          grep -q 'Native full factory-day audit passed' factory-audit.log
       - name: Verify desktop and mobile production and sales operator journeys
         if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.browser_install.outcome == 'success' }}
         env:
