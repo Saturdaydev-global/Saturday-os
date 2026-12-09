@@ -1,0 +1,10 @@
+[Unit]
+Description=Saturday OS nightly backup (proposed maintenance window)
+
+[Timer]
+OnCalendar=*-*-* 01:00:00 Asia/Colombo
+Persistent=false
+Unit=saturday-backup.service
+
+[Install]
+WantedBy=timers.target

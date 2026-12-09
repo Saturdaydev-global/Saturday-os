@@ -48,6 +48,17 @@ jobs:
       - run: python -m compileall -q odoo-addons deployment
       - name: Test restore manifest guard
         run: bash deployment/test_restore_manifest.sh
+      - name: Test backup copying and retention
+        run: python -m unittest deployment.test_backup_cycle -v
+      - name: Resolve the exact PostgreSQL image
+        run: |
+          set -euo pipefail
+          docker pull postgres:16-alpine
+          ref=$(docker image inspect postgres:16-alpine --format '{{index .RepoDigests 0}}')
+          [[ "$ref" =~ ^(docker.io/library/)?postgres@sha256:[0-9a-f]{64}$ ]]
+          printf '%s\n' "$ref" | tee postgres-image.txt
+          echo "POSTGRES_IMAGE=$ref" >> "$GITHUB_ENV"
+          echo "POSTGRES_IMAGE_DIGEST=${ref##*@sha256:}" >> "$GITHUB_ENV"
       - name: Validate production Compose configuration
         env:
           SATURDAY_IMAGE_DIGEST: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
@@ -172,9 +183,12 @@ jobs:
           set -euo pipefail
           export COMPOSE_FILE=compose.yaml
           bash deployment/backup.sh "$RUNNER_TEMP/sat-backup"
+          mv "$RUNNER_TEMP/sat-backup" "$RUNNER_TEMP/saturday-20261209T000000Z"
+          mkdir -m 700 "$RUNNER_TEMP/sat-mirror"
+          python -c 'from deployment.backup_cycle import record_images, mirror; from pathlib import Path; import os; root=Path(os.environ["RUNNER_TEMP"]); snapshot=root/"saturday-20261209T000000Z"; record_images(snapshot/"images.json"); print(mirror(snapshot,root/"sat-mirror"))'
           export COMPOSE_PROJECT_NAME=restore-ci
           trap 'docker compose down -v' EXIT
-          bash deployment/restore.sh "$RUNNER_TEMP/sat-backup" --new-instance
+          bash deployment/restore.sh "$RUNNER_TEMP/sat-mirror/saturday-20261209T000000Z" --new-instance
           docker compose run --rm -T odoo odoo shell -d saturday --no-http < deployment/restore_check.py
       - name: Rehearse addon upgrade from previously verified main
         if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.browser_install.outcome == 'success' }}
@@ -207,6 +221,7 @@ jobs:
             sales-audit.log
             purchasing-concurrency.log
             upgrade-rehearsal.log
+            postgres-image.txt
             browser-evidence/
           if-no-files-found: error
           retention-days: 7
@@ -217,7 +232,9 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
         with:
           name: verified-image
-          path: verified-image.tar.gz
+          path: |
+            verified-image.tar.gz
+            postgres-image.txt
           retention-days: 1
           if-no-files-found: error
       - name: Clean up test database
@@ -371,6 +388,9 @@ jobs:
           digest=$(docker image inspect "$image:$version" --format '{{index .RepoDigests 0}}')
           test -n "$digest"
           printf '%s\n' "$digest" > release-output/image-digest.txt
+          test -s postgres-image.txt
+          grep -Ex '(docker.io/library/)?postgres@sha256:[0-9a-f]{64}' postgres-image.txt
+          cp postgres-image.txt release-output/postgres-image.txt
           (cd release-output && sha256sum * > SHA256SUMS)
           test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Saturday OS $version" --notes "Verified commit: $GITHUB_SHA. Review acceptance, installer and digest before publishing or deploying." release-output/*

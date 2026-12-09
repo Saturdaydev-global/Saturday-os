@@ -1,0 +1,6 @@
+[Unit]
+Description=Record Saturday OS backup failure for host monitoring
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/logger -p daemon.err -t saturday-backup "Saturday OS backup failed; inspect saturday-backup.service journal and verify Odoo is running"

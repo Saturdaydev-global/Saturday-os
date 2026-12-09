@@ -16,6 +16,10 @@ export COMPOSE_FILE="$base_dir/compose.yaml"
 git fetch --no-tags --depth=1 origin "$baseline"
 git worktree add --detach "$base_dir" "$baseline"
 sed -i 's/saturday-operations:local/saturday-operations:upgrade-base/;s/127.0.0.1:8069:8069/127.0.0.1:18069:8069/' "$COMPOSE_FILE"
+# Use the exact same verified PostgreSQL image throughout the rehearsal.
+if [[ -n "${POSTGRES_IMAGE:-}" ]]; then
+    sed -i 's|image: postgres:16-alpine|image: ${POSTGRES_IMAGE}|' "$COMPOSE_FILE"
+fi
 cleanup() {
     COMPOSE_PROJECT_NAME=sat-upgrade-base COMPOSE_FILE="$base_dir/compose.yaml" docker compose down -v || true
     COMPOSE_PROJECT_NAME=restore-upgrade-ci COMPOSE_FILE="$RUNNER_TEMP/sat-upgrade-current.yaml" docker compose down -v || true

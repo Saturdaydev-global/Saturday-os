@@ -1,0 +1,13 @@
+[Unit]
+Description=Saturday OS verified database and filestore backup
+Requires=docker.service
+After=docker.service
+OnFailure=saturday-backup-alert.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/saturday-os
+EnvironmentFile=/etc/saturday-os/backup.env
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/saturday-os/deployment/backup_cycle.py
+TimeoutStartSec=3600
