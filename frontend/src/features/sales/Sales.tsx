@@ -1,5 +1,7 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {get,type Catalog,type Attribute} from '../../api';
+import {businessTimestamp} from '../../business-format';
+import {ReportExport} from '../../components/ReportExport';
 import {formatQuantity} from '../../domain';
 import {mutate,type Action,type Bill,type History,type Options,type Pending,type Variant,type Variants} from './api';
 import {executeIntent,intentStorageKey,loadIntent} from './intent';
@@ -79,7 +81,7 @@ function PaymentHistory({orderId,refresh}:{orderId:number;refresh:number}){
     <p className="small">Native linked payments. Amount is the full payment value, not necessarily the allocation to this invoice.</p>
     {error&&<p role="alert" className="error">{error}</p>}
     {!result&&!error&&<p role="status">Loading payments…</p>}
-    {result&&<><div className="table-wrap"><table><thead><tr><th>Date / receipt</th><th>Reference</th><th>Method / journal</th><th>Payment amount</th><th>State</th></tr></thead>
+    {result&&<><div className="table-wrap" role="region" aria-label="Payment history table" tabIndex={0}><table aria-label="Payment history"><thead><tr><th>Date / receipt</th><th>Reference</th><th>Method / journal</th><th>Payment amount</th><th>State</th></tr></thead>
       <tbody>{result.rows.map(p=><tr key={p.id}><td>{p.date} / {p.name}</td><td>{p.reference||'—'}</td><td>{p.method} / {p.journal}</td><td>{p.direction==='outbound'?'Refund · ':''}{p.currency} {p.amount.toFixed(2)}</td><td>{p.state.replaceAll('_',' ')} · {p.reconciled?'Reconciled':'Linked'}</td></tr>)}
       {!result.rows.length&&<tr><td colSpan={5}>No linked payments.</td></tr>}</tbody></table></div>
       <div className="pagination"><button className="secondary" disabled={page===1} onClick={()=>setPage(n=>n-1)}>Previous payments</button><span>Page {page}</span><button className="secondary" disabled={!result.more} onClick={()=>setPage(n=>n+1)}>Next payments</button></div></>}
@@ -126,7 +128,7 @@ function Returns({bill,options,blocked,start}:{bill:Bill;options:Options;blocked
       </fieldset></form>}
     </details>}
     {!!credits.length&&<section><h3>Credit notes</h3>
-      <div className="table-wrap"><table><thead><tr><th>Credit note</th><th>Total</th><th>Remaining credit</th></tr></thead><tbody>{credits.map(c=><tr key={c.id}><td>{c.name}</td><td>{lkr(c.total)}</td><td>{lkr(c.outstanding)}</td></tr>)}</tbody></table></div>
+      <div className="table-wrap" role="region" aria-label="Credit notes table" tabIndex={0}><table aria-label="Credit notes"><thead><tr><th>Credit note</th><th>Total</th><th>Remaining credit</th></tr></thead><tbody>{credits.map(c=><tr key={c.id}><td>{c.name}</td><td>{lkr(c.total)}</td><td>{lkr(c.outstanding)}</td></tr>)}</tbody></table></div>
       {credits.some(c=>c.outstanding>0)&&<form onSubmit={e=>{e.preventDefault();if(confirm('Record this authorized customer refund?'))start('refund',{orderId:bill.id,creditId,amount:refund,methodId:method,reference,approved:authorized})}}>
       <fieldset className="sales-payment" disabled={blocked}>
         <legend>Customer refund</legend>
@@ -341,8 +343,8 @@ export function Sales(){
       <label>Order date (Sri Lanka)<input type="date" value={reportDay} onChange={e=>{setHistory(undefined);setReportDay(e.target.value);setHistoryPage(1)}}/></label>
       <p className="small">Filter orders by local date. Totals and outstanding balances are current invoice values; cancelled orders remain visible.</p>
       {!history&&<p role="status">Loading history…</p>}
-      {history&&<><div className="table-wrap"><table><thead><tr><th>Order / bill</th><th>Order date (UTC)</th><th>Customer</th><th>Total (LKR)</th><th>Outstanding</th><th>Fulfillment</th><th>Payment</th><th/></tr></thead>
-        <tbody>{history.rows.map(row=><tr key={row.id}><td>{row.number} / {row.invoice}</td><td>{row.date}</td><td>{row.customer}</td><td>{lkr(row.total)}</td><td>{lkr(row.outstanding)}</td><td>{row.fulfillment}</td><td>{row.paymentState.replaceAll('_',' ')}</td><td><button className="secondary" disabled={blocked} onClick={()=>void openOrder(row.id)}>Open</button></td></tr>)}
+      {history&&<><ReportExport title="Sales" filename={`sales-${reportDay||"current"}-page-${historyPage}.csv`} headers={["Order","Invoice","Order date (Colombo)","Customer","Total (LKR)","Outstanding (LKR)","Fulfillment","Payment"]} rows={history.rows.map(row=>[row.number,row.invoice,businessTimestamp(row.date),row.customer,row.total,row.outstanding,row.fulfillment,row.paymentState.replaceAll("_"," ")])}/><div className="table-wrap" role="region" aria-label="Sales history table" tabIndex={0}><table aria-label="Sales history"><thead><tr><th>Order / bill</th><th>Order date (Colombo)</th><th>Customer</th><th>Total (LKR)</th><th>Outstanding</th><th>Fulfillment</th><th>Payment</th><th/></tr></thead>
+        <tbody>{history.rows.map(row=><tr key={row.id}><td>{row.number} / {row.invoice}</td><td>{businessTimestamp(row.date)}</td><td>{row.customer}</td><td>{lkr(row.total)}</td><td>{lkr(row.outstanding)}</td><td>{row.fulfillment}</td><td>{row.paymentState.replaceAll('_',' ')}</td><td><button className="secondary" disabled={blocked} onClick={()=>void openOrder(row.id)}>Open</button></td></tr>)}
         {!history.rows.length&&<tr><td colSpan={8}>No bills for this selection.</td></tr>}</tbody></table></div>
         <div className="pagination"><button className="secondary" disabled={historyPage===1||busy} onClick={()=>setHistoryPage(p=>p-1)}>Previous</button><span>Page {historyPage}</span><button className="secondary" disabled={!history.more||busy} onClick={()=>setHistoryPage(p=>p+1)}>Next</button></div></>}
     </section>

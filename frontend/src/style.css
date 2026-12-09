@@ -50,3 +50,21 @@ input[type=checkbox]{width:20px;height:20px;min-height:20px;accent-color:var(--c
 
 .pwa-update-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 20px;background:#F5E4DC;border-bottom:1px solid var(--color-muted)}
 .pwa-update-notice p{margin:0;flex:1 1 240px}
+
+.operation-panel{border:0;padding:0;margin:0;min-width:0}
+.nav-bottom a,.secondary:is(a){display:inline-flex;align-items:center;min-height:44px}
+button:not([class]){font:inherit;min-height:44px;padding:9px 15px;border:1px solid var(--color-muted);border-radius:999px;background:var(--color-background);color:var(--color-text);cursor:pointer}
+button[type=submit]:not([class]):not(:disabled){background:var(--color-action);border-color:var(--color-action);color:var(--color-background)}
+button:not([class]):disabled{background:#EFEFEB;color:var(--color-muted);cursor:default}
+summary{min-height:44px;padding:10px 0;cursor:pointer}
+summary:focus-visible{outline:2px solid var(--color-text);outline-offset:2px}
+select:not([multiple]):not([size]){appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%231F2421' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center;padding-inline-end:40px}
+@media(forced-colors:active){select:not([multiple]):not([size]){appearance:auto;background-image:none;padding-inline-end:10px}}
+@media(min-width:701px){
+ .shell>aside{position:sticky;top:16px;align-self:start;height:calc(100vh - 32px);height:calc(100dvh - 32px);overflow-y:auto}
+}
+@supports(backdrop-filter:blur(8px)){
+ @media(min-width:701px) and (prefers-reduced-motion:no-preference){.shell>aside{background:rgba(252,252,249,.92);backdrop-filter:blur(8px)}}
+}
+@media(prefers-reduced-transparency:reduce){.shell>aside{background:var(--color-background);backdrop-filter:none}}
+@media print{.shell>aside,.pwa-update-notice,.skip-link{display:none!important}.shell{display:block}.table-wrap{overflow:visible}table{white-space:normal}}

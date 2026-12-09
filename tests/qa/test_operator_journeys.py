@@ -36,6 +36,11 @@ class OperatorJourneys(unittest.TestCase):
             row = response.json()["rows"][0]
             self.assertEqual((row["onHand"], row["available"]), expected)
 
+        def capture(page, name):
+            evidence = Path("browser-evidence")
+            evidence.mkdir(exist_ok=True)
+            page.screenshot(path=str(evidence / f"{name}-{page.viewport_size['width']}.png"), full_page=True)
+
         def form(page):
             page.goto("/sat/?production=1")
             expect(page.get_by_role("heading", name="Production", exact=True)).to_be_visible()
@@ -71,6 +76,7 @@ class OperatorJourneys(unittest.TestCase):
                             auth(worker, "worker")
                             page = worker.pages[0]
                             form(page)
+                            capture(page, "production-entry")
                             if index == 0:
                                 def lost(route):
                                     response = route.fetch()
@@ -107,10 +113,12 @@ class OperatorJourneys(unittest.TestCase):
                             row = page.get_by_role("row").filter(has_text=batch["name"])
                             row.get_by_role("button", name="Release quality").click()
                             expect(row.get_by_text("Released", exact=True)).to_be_visible()
+                            capture(page, "production-release")
                             row.get_by_role("spinbutton", name="Post-release damage for " + batch["name"]).fill("3")
                             page.once("dialog", lambda d: d.accept())
                             row.get_by_role("button", name="Record damage").click()
                             expect(page.get_by_role("status").filter(has_text="Damage recorded for")).to_be_visible()
+                            capture(page, "production-damage")
                             stock(manager, (index * 30 + 34, index * 30 + 34))
                         finally:
                             manager.close()
@@ -123,6 +131,7 @@ class OperatorJourneys(unittest.TestCase):
                             expect(page.get_by_role("heading", name="Sales & billing", exact=True)).to_be_visible()
                             customer = "QA Browser Customer " + str(index)
                             sale_form(page, customer_name=customer)
+                            capture(page, "sales-entry")
                             expect(page.get_by_label("Unit price (LKR)", exact=True)).to_have_attribute("readonly", "")
                             page.get_by_role("button", name="Generate Bill").click()
                             expect(page.get_by_role("heading", name=re.compile(customer))).to_be_visible()
@@ -130,6 +139,7 @@ class OperatorJourneys(unittest.TestCase):
                             stock(sales, (index * 30 + 34, index * 30 + 30))
                             frame = page.get_by_title("Posted invoice")
                             expect(frame).to_be_visible()
+                            capture(page, "native-invoice")
                             preview = page.get_by_role("link", name="Open / print PDF")
                             url = preview.get_attribute("href")
                             response = sales.request.get(url)
@@ -152,6 +162,7 @@ class OperatorJourneys(unittest.TestCase):
                             page.once("dialog", lambda d: d.accept())
                             page.get_by_role("button", name="Dispatch", exact=True).click()
                             expect(page.locator(".sales-state")).to_contain_text("dispatched")
+                            capture(page, "sales-dispatch")
                             expect(page.get_by_role("button", name="Correct full order")).to_have_count(0)
                             stock(sales, (index * 30 + 30, index * 30 + 30))
                             page.get_by_role("button", name="New bill", exact=True).click()
@@ -180,6 +191,7 @@ class OperatorJourneys(unittest.TestCase):
                                 page.once("dialog", lambda d: d.accept())
                                 page.get_by_role("button", name="Correct full order").click()
                                 expect(page.locator(".sales-state")).to_contain_text("returned")
+                                capture(page, "sales-correction")
                                 expect(page.get_by_text(re.compile("Remaining customer credit"))).to_be_visible()
                                 stock(supervisor, (64, 64))
                             finally:
