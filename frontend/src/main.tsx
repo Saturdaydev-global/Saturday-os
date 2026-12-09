@@ -33,6 +33,7 @@ function StockFinder({online,visible,generation}: Environment){
  const [attributeSet,setAttributeSet]=useState<{template:number;rows:Attribute[]}>();
  const [values,setValues]=useState<Record<number,number>>({});
  const [quantity,setQuantity]=useState('');
+ const [quantityBadInput,setQuantityBadInput]=useState(false);
  const [page,setPage]=useState(1);
  const [catalogError,setCatalogError]=useState('');
  const [attributeError,setAttributeError]=useState('');
@@ -48,6 +49,7 @@ function StockFinder({online,visible,generation}: Environment){
  const query=catalog&&template&&warehouse&&attributesReady?stockQuery(template,warehouse,values,page):'';
  // Quantity edits must not turn an old server answer into a new stock promise.
  const validQuantity=canFulfil(0,quantity)===null?'':quantity.trim();
+ const quantityError=quantityBadInput||!!quantity.trim()&&!validQuantity;
  const key=stockCheckKey(query,generation,refresh,validQuantity);
  const current=currentStockCheck(check,key,active);
  const result=current?.status==='ready'?current.result:undefined;
@@ -118,7 +120,8 @@ function StockFinder({online,visible,generation}: Environment){
   if((values[id]||0)===value)return;
   setCheck(undefined);setPage(1);setValues(old=>({...old,[id]:value}));
  }
- function changeQuantity(input:string){
+ function changeQuantity(input:string,badInput:boolean){
+  setQuantityBadInput(badInput);
   const next=canFulfil(0,input)===null?'':input.trim();
   if(next!==validQuantity)setCheck(undefined);
   setQuantity(input);
@@ -135,7 +138,8 @@ function StockFinder({online,visible,generation}: Environment){
  {error&&<div role="alert" className="error">{error} {error.startsWith('Session expired')&&<a href="/web/login?redirect=/sat/">Sign in</a>}</div>}
  {active&&!catalogLoaded&&!error&&<p role="status">Loading…</p>}
  {catalogLoaded&&(!catalog?.templates.length||!catalog?.warehouses.length)&&<p>No products or warehouses configured. Add them in Management.</p>}
- {!!catalog?.templates.length&&!!catalog?.warehouses.length&&<><section className="filters"><label>Product<select value={template} onChange={e=>changeTemplate(Number(e.target.value))}>{catalog.templates.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label><label>Warehouse<select value={warehouse} onChange={e=>changeWarehouse(Number(e.target.value))}>{catalog.warehouses.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label>{attributes.map(a=><label key={a.id}>{a.name}<select value={values[a.id]||0} onChange={e=>updateFilters(a.id,Number(e.target.value))}><option value={0}>All</option>{a.values.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label>)}<label>Required quantity<input type="number" min="1" step="1" value={quantity} placeholder="Optional" onChange={e=>changeQuantity(e.target.value)}/></label></section>
+ {!!catalog?.templates.length&&!!catalog?.warehouses.length&&<><section className="filters"><label>Product<select value={template} onChange={e=>changeTemplate(Number(e.target.value))}>{catalog.templates.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label><label>Warehouse<select value={warehouse} onChange={e=>changeWarehouse(Number(e.target.value))}>{catalog.warehouses.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label>{attributes.map(a=><label key={a.id}>{a.name}<select value={values[a.id]||0} onChange={e=>updateFilters(a.id,Number(e.target.value))}><option value={0}>All</option>{a.values.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label>)}<label>Required quantity<input type="number" min="1" step="1" value={quantity} placeholder="Optional" aria-invalid={quantityError||undefined} aria-describedby={quantityError?'stock-quantity-error':undefined} onChange={e=>changeQuantity(e.target.value,e.target.validity.badInput)}/></label></section>
+ {quantityError&&<p id="stock-quantity-error" className="error" role="alert">Enter a positive whole number of pieces, or leave quantity empty.</p>}
  {exact&&<section className="answer"><div><div className="small">Available stock</div><strong>{formatQuantity(exact.available)} <small>{exact.unit}</small></strong><div className="small">{exact.name}</div><div className="small">Last checked at {checkedAt}</div></div><div>{enough!==null&&<span className={enough?'positive':'negative'}>{enough?'Enough stock':'Not enough stock'}</span>}<div className="small">{formatQuantity(exact.reserved)} reserved</div></div></section>}
  <div className="list-header"><h2>Products {result?`(${result.count})`:''}</h2>{checkedAt&&!exact&&<span className="small">Last checked at {checkedAt}</span>}</div>
  {active&&!attributesReady&&!error&&<p role="status">Loading filters…</p>}
