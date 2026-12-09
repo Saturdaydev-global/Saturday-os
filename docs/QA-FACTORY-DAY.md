@@ -19,3 +19,6 @@ stock, lots, accounts, payments and HR allocations. No client policies are infer
 Verification is pending execution on the exact PR head. Do not mark this
 scenario passed from prior CI, or interpret synthetic operator tests as client
 UAT. Related issues #16, #17, #18. No production deployment.
+
+
+First execution (48346615846, Linux job 148455358074) reached native salary payment posting after return/refund and utility checks. The HTTP RPC test adapter assumed every successful method returned a result field; native action_post has no return value. Accept the empty successful JSON-RPC envelope only for that explicit call and immediately verify paid state, exact amount and posted native journal entry before matching. No product rule or acceptance assertion weakened. Rerun full CI on updated branch including merged PR #55.

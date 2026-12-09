@@ -129,7 +129,12 @@ class FactoryDay:
                 "journal_id": self.f["journal"], "payment_method_line_id": self.f["outbound"],
                 "amount": amount, "date": self.day,
             }])
-            self.rpc("account.payment", "action_post", [[payment]])
+            self.rpc("account.payment", "action_post", [[payment]], expect_void=True)
+            posted, = self.rpc("account.payment", "read", [[payment]], fields=["state", "move_id", "amount"])
+            self.case.assertEqual((posted["state"], posted["amount"]), ("paid", amount))
+            self.case.assertTrue(posted["move_id"])
+            move, = self.rpc("account.move", "read", [[posted["move_id"][0]]], fields=["state"])
+            self.case.assertEqual(move["state"], "posted")
             request("verify", kind=kind, record_id=record, payment_id=payment)
         fresh = self.session("hr")
         report = self.get(fresh, "/sat/api/employees/wages", employee_id=self.employee, start=self.day, end=self.day)

@@ -33,7 +33,7 @@ class FactorySession(Session):
         self.uid = data["result"]["uid"]
         assert self.uid != 1
 
-    def rpc(self, model, method, args, context, **kwargs):
+    def rpc(self, model, method, args, context, expect_void=False, **kwargs):
         status, result = self.request("/web/dataset/call_kw", {
             "jsonrpc": "2.0", "method": "call", "id": 2,
             "params": {"model": model, "method": method, "args": args,
@@ -42,6 +42,10 @@ class FactorySession(Session):
         assert status == 200 and result is not None
         if "error" in result:
             raise RpcFailure(result["error"].get("data", {}).get("name", "unknown"))
+        if expect_void:
+            assert result.get("jsonrpc") == "2.0" and result.get("id") == 2, result
+            assert result.get("result") is None or result["result"] is False, result
+            return None
         return result["result"]
 
 

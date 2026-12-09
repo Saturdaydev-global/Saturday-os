@@ -185,7 +185,13 @@ class StockAcceptance(unittest.TestCase):
             quantity.fill(value)
             expect(page.get_by_text("Enough stock", exact=True)).to_have_count(0)
             expect(page.get_by_text("Not enough stock", exact=True)).to_have_count(0)
+            if value:
+                expect(quantity).to_have_attribute("aria-invalid", "true")
+                expect(page.get_by_text("Enter a positive whole number of pieces, or leave quantity empty.")).to_be_visible()
+            else:
+                expect(page.locator("#stock-quantity-error")).to_have_count(0)
         quantity.fill("1")
+        expect(page.locator("#stock-quantity-error")).to_have_count(0)
         page.get_by_role("combobox", name="QA Size", exact=True).select_option(label="4×8")
         expect(page.get_by_role("row").filter(has_text="QA-RED-ZERO")).to_be_visible()
         expect(page.get_by_role("row").filter(has_text="QA-RED-100")).to_have_count(0)
@@ -278,6 +284,10 @@ class StockAcceptance(unittest.TestCase):
         manifest = page.locator('link[rel="manifest"]')
         expect(manifest).to_have_count(1)
         with unavailable_server(self.url):
+            self.assertTrue(page.evaluate("navigator.onLine"))
+            page.get_by_role("button", name="Refresh").click()
+            expect(page.get_by_text("Available stock", exact=True)).to_have_count(0)
+            expect(page.get_by_text(re.compile(r"Could not reach the business server|Business server did not respond|Could not load data"))).to_be_visible(timeout=15000)
             page.reload()
             expect(page.get_by_role("heading", name="No connection")).to_be_visible()
             expect(page.get_by_text("Available stock", exact=True)).to_have_count(0)
