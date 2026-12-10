@@ -1,30 +1,31 @@
 # Saturday OS
 
-Lightweight business operations software built on Odoo Community 19 and PostgreSQL 16. One custom React/Vite frontend for browser, PWA and future Windows packaging. Initial factory release target: 11 December 2026.
+Saturday OS is a reusable, lightweight **self-hosted business management application** built with **Odoo Community 19, PostgreSQL 16, React/Vite and Tauri 2**. The same hosted React interface serves browser, installable PWA and a compact Windows desktop client.
 
-## Current slice
+**Current package version: 0.1.0 release candidate. No public GitHub release or production deployment has been authorized.** First client release target: December 11, 2026, subject to verification and owner approval.
 
-Authenticated stock finder with native Odoo inventory permissions; product family, warehouse and dynamic attribute filters; on-hand, reserved and available stock; quantity availability check (not a reservation); pagination and refresh. Responsive frontend, PWA manifest and offline warning, no offline write support. Native Odoo handles the authoritative data. No mock fallback, second ledger or extra server.
+## Business workflows
+- Stock finder: searchable native variants, warehouse and attribute filters, on-hand/reserved/free stock and explicit freshness; lookup does not reserve inventory.
+- Production: native manufacturing, material consumption/returns, quality release, damage and daily movements.
+- Purchasing: suppliers, purchase orders, deliveries/backorders, vendor bills and payment records.
+- Sales: customer orders, reservation/dispatch, native posted invoices, PDF bills, payments and authorized corrections/credit notes.
+- Employees: employee directory, attendance, wage/advance/payment workflows and operational reports.
+- Utilities: account-level bills, paid/partial balances and reports.
+- Native Odoo role/company permissions; **no offline stock or financial writes**.
 
-## Local staging (Docker required)
+## Install and distribution
+[GitHub Releases](https://github.com/Saturdaydev-global/Saturday-os/releases) is the future distribution channel. The intended image tag is **ghcr.io/saturdaydev-global/saturday-os:0.1.0**, but a deployment must use the verified immutable SHA256 digest provided by the actual release, plus a pinned PostgreSQL digest. Neither digest is claimed as published here.
 
-1. Copy .env.example to .env and set a unique strong DB_PASSWORD. Never commit secrets.
-2. Run `docker compose build`.
-3. Run `docker compose up -d db`.
-4. Run `docker compose run --rm odoo odoo -d saturday -i saturday_ops --without-demo=all --stop-after-init`.
-5. Run `docker compose up -d odoo`.
-6. Visit http://localhost:8069/odoo, sign in and immediately change default admin credentials. Create individual internal users with relevant Inventory permissions. Bootstrap only on a trusted local machine. If initialization requires explicit database creation, run `docker compose exec db createdb -U odoo saturday` and retry initialization.
-7. Set company currency to LKR before transactions. Configure warehouse and a tracked Goods product template with native Size, Colour and Type attributes. Confirm valid combinations with the client (Elysian is red/black/white only). Keep curing, rejected and quarantined stock outside the saleable stock location subtree. Record opening stock with Odoo inventory adjustments; assign SKUs and units. Use synthetic quantities first.
-8. Visit http://localhost:8069/sat/ and check against native Odoo stock. Mobile PWA installation requires HTTPS.
+- **Standard Docker Compose:** download the approved release's compose.yaml, .env.example, odoo.conf.example, initialize.sh and backup/restore scripts. Follow [deployment instructions](deployment/README.md). Run the guarded initializer **once on an empty database**, configure passwords/roles privately, enable HTTPS and prove a restore before live use.
+- **Dokploy:** use the exact [Dokploy installation guide](docs/INSTALL-DOKPLOY.md), pinned image digest, private Odoo config, domain TLS and disabled production auto-deploy.
+- **Windows x64:** install the *approved signed* NSIS release. The bundled first-launch screen asks for the customer's HTTPS server URL, checks server identity and compatibility, saves the approved address per Windows user, and uses separate WebView2 profiles per server. Authenticate using the server's own Odoo login. Remote pages have no native Tauri capabilities. Tauri updater signatures are distinct from Microsoft Authenticode code signing.
+- **Browser and PWA:** open https://your-server/sat/. Install PWA over HTTPS on supported browsers.
 
-Compose is staging-only and binds loopback. Remote staging can use SSH port forwarding. Production Dokploy requires TLS, private service network, Odoo proxy mode, restricted database management, rotated credentials and PostgreSQL plus filestore backups. Verify restore before deployment. Pin image digests and commit npm lockfile when available. Do not upgrade Odoo major versions just by swapping images.
+## Architecture
+The production installation uses an Odoo container, PostgreSQL, persistent database and filestore volumes, a small native Odoo addon, compiled React assets and a reverse proxy for HTTPS. No Electron, Redis, separate financial ledger or per-customer source fork. Business transaction rules and authorization remain in Odoo.
 
-## Verification
+For disposable localhost development only: copy .env.example to .env, set DB_PASSWORD, then run docker compose build, docker compose up -d --wait db, docker compose run --rm odoo odoo -d saturday -i saturday_ops --without-demo=all --stop-after-init, and docker compose up -d odoo. The root compose.yaml binds Odoo to loopback and **must not be used as the public deployment file**. Frontend checks: cd frontend && npm ci && npm test && npm run build.
 
-`cd frontend && npm test` runs independent logic tests (10 passed locally). `python -m compileall -q odoo-addons` checks Python syntax. GitHub Actions includes frontend build and native Odoo HTTP tests. Check the actual run: no live integration/build/deploy result is claimed at import. Local Docker unavailable, npm registry DNS failed. Lockfile not generated.
+[Product specification](docs/PRODUCT.md) · [Acceptance criteria](docs/ACCEPTANCE.md) · [Verification](docs/RELEASE-VERIFICATION.md) · [Candidate notes](docs/RELEASE-NOTES-0.1.0.md) · [Licensing gate](docs/LICENSING.md) · [Handoff](docs/HANDOFF.md).
 
-## Continue development
-
-Read [AGENTS.md](AGENTS.md), [product contract](docs/PRODUCT.md), [acceptance tests](docs/ACCEPTANCE.md) and [handoff](docs/HANDOFF.md) before changing code. Use RezSat for all GitHub operations. Repository: https://github.com/Saturdaydev-global/Saturday-os.
-
-Next: verify the live Stock Finder, then build native manufacturing/receipts, sales and bills, employees and utilities, PWA/Windows packaging and release checks. No full offline sync, payroll integration, desktop updater or production deployment yet. Never commit client records or credentials. Review upstream licensing before distributing packaged software.
+CI executes Odoo/native and browser tests, synthetic backup/upgrade/rollback verification and Windows packaging. CI alone is **not** a verified physical Windows installation, signed update, customer UAT or authorization for public distribution.
