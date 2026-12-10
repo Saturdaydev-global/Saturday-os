@@ -15,6 +15,8 @@ import sys
 import tempfile
 from uuid import UUID
 
+import backup_cycle
+
 BUNDLE = Path(__file__).resolve().parent
 CONFIG = "/etc/odoo/odoo.conf"
 HEX = re.compile(r"[0-9a-f]{64}")
@@ -22,9 +24,13 @@ PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
 IMAGE = re.compile(r"[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}")
 
 
+class Refusal(ValueError):
+    pass
+
+
 def require(condition, message):
     if not condition:
-        raise ValueError(message)
+        raise Refusal(message)
 
 
 def sync_dir(path):
@@ -147,6 +153,7 @@ class Installation:
         try:
             (staged / "secrets").mkdir(mode=0o700)
             (staged / "control").mkdir(mode=0o755)
+            (staged / "control").chmod(0o755)
             # Container UIDs differ; only the explicitly mounted file is readable inside
             # each container. The host parent and secrets directory are both 0700.
             db, master, admin = (secrets.token_hex(32) for _ in range(3))
@@ -178,6 +185,92 @@ class Installation:
         return self.compose("run", "--rm", "-T", "--no-deps", *extra,
                             "--entrypoint", "odoo", "odoo", *args, data=data, file=file)
 
+    def require_ready(self):
+        identity = (self.control / "identity").read_text().strip()
+        require(identity and not (self.control / "maintenance").exists()
+                and self.probe() == identity, "Installation is not ready")
+        return identity
+
+    def backup_config(self, local, offsite, local_keep, offsite_keep):
+        self.private_state()
+        values = dict(SAT_BACKUP_LOCAL_ROOT=str(local), SAT_BACKUP_OFFSITE_ROOT=str(offsite),
+                      SAT_BACKUP_LOCAL_KEEP=str(local_keep), SAT_BACKUP_OFFSITE_KEEP=str(offsite_keep))
+        backup_cycle.validate_roots(values)
+        atomic(self.state / "backup.json", json.dumps(values) + "\n")
+        print("Backup destinations and retention validated; schedule backup using the packaged units.")
+
+    def backup(self, keep_stopped=False):
+        self.private_state()
+        self.require_ready()
+        self.health()
+        values = json.loads((self.state / "backup.json").read_text())
+        environment = dict(self.env, **values)
+        # Reuse the same project lock for upgrades and the scheduled backup command.
+        original = dict(os.environ)
+        try:
+            os.environ.clear()
+            os.environ.update(environment)
+            return backup_cycle.main(keep_stopped=keep_stopped)
+        finally:
+            os.environ.clear()
+            os.environ.update(original)
+
+    def upgrade(self, bundle):
+        active = self.private_state()
+        self.require_ready()
+        release = verify_bundle(bundle)
+        require(tuple(map(int, release["version"].split("."))) >
+                tuple(map(int, active["version"].split("."))), "Upgrade requires a newer approved version")
+        require(release["postgres"] == active["postgres"],
+                "PostgreSQL image changes require a separately rehearsed database upgrade")
+        candidate = bundle / "compose.yaml"
+        self.compose("config", "--quiet", file=candidate)
+        self.compose("pull", file=candidate)
+        snapshot = self.backup(keep_stopped=True)
+        # Keep normal startup blocked before running any migration. If interrupted
+        # after backup but before this write, the old database is still unchanged.
+        atomic(self.control / "maintenance", "Upgrade in progress\n", 0o444)
+        try:
+            self.compose("stop", "odoo")
+            self.native("-c", CONFIG, "-d", "saturday", "-u", "saturday_ops",
+                        "--max-cron-threads=0", "--stop-after-init", "--no-http", file=candidate)
+            atomic(self.compose_file, candidate.read_text())
+            atomic(self.state / "release.json", json.dumps(release) + "\n")
+            require(self.probe() == (self.control / "identity").read_text().strip(),
+                    "Migration changed database identity")
+            (self.control / "maintenance").unlink()
+            sync_dir(self.control)
+            self.compose("up", "-d", "--wait", "odoo")
+            self.health()
+        except BaseException:
+            atomic(self.control / "maintenance", "Upgrade failed; isolated recovery required\n", 0o444)
+            self.compose("stop", "odoo")
+            raise
+        print("Upgrade verified; retain pre-upgrade snapshot:", snapshot)
+
+    def restore(self, bundle, snapshot):
+        release = verify_bundle(bundle)
+        require(self.project.startswith("restore-"), "Restore requires a new restore-* project")
+        require(not self.state.exists() and not self.project_has_resources(),
+                "Restore target must be completely new")
+        backup_cycle.verify(snapshot)
+        backup_cycle.verify_metadata(snapshot)
+        images = json.loads((snapshot / "images.json").read_text())
+        require(images["odoo"]["reference"] == release["app"]
+                and images["db"]["reference"] == release["postgres"],
+                "Recovery package does not match the backed-up image references")
+        self.create_state(bundle, release)
+        atomic(self.control / "maintenance", "Isolated restoration\n", 0o444)
+        self.compose("pull")
+        run(["bash", str(bundle / "restore.sh"), str(snapshot), "--new-instance"], env=self.env)
+        actual = self.probe()
+        require(actual != "absent", "Restored database is missing")
+        atomic(self.control / "identity", actual + "\n", 0o444)
+        (self.state / "secrets/initial-admin").unlink()
+        # Do not start the restored service or run cron on a cloned database.
+        print("Isolated restore staged; inspect records and attachments through the native shell.")
+        print("Maintenance remains active. No public route or automatic cutover was created.")
+
     def health(self):
         self.compose("exec", "-T", "odoo", "python3", "/usr/local/bin/saturday-start.py", "health")
         print("Saturday OS database and application identity verified")
@@ -190,6 +283,11 @@ class Installation:
         active = self.private_state()
         require(active == release, "Use the matching installed package or explicit upgrade")
         require(not (self.control / "maintenance").exists(), "Maintenance or recovery is active")
+        identity = (self.control / "identity").read_text().strip()
+        if identity:
+            for suffix in ("pgdata", "odoofiles"):
+                volume = self.project + "_" + suffix
+                run(["docker", "volume", "inspect", "--format", "{{.Name}}", volume], capture=True)
         self.compose("config", "--quiet")
         self.compose("pull")
         self.compose("up", "-d", "--wait", "db")
@@ -221,12 +319,32 @@ def main():
     parser = argparse.ArgumentParser(description="Saturday OS private host installation")
     parser.add_argument("--state", type=Path, default=Path("/opt/saturday-os/state"))
     parser.add_argument("--project", default="saturday-os")
-    parser.add_argument("command", choices=("install", "health", "admin"))
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("install", "health", "admin", "backup"):
+        commands.add_parser(name)
+    backup = commands.add_parser("backup-config")
+    backup.add_argument("local", type=Path)
+    backup.add_argument("offsite", type=Path)
+    backup.add_argument("local_keep", type=int)
+    backup.add_argument("offsite_keep", type=int)
+    upgrade = commands.add_parser("upgrade")
+    upgrade.add_argument("bundle", type=Path)
+    for name in ("restore", "rollback"):
+        restore = commands.add_parser(name)
+        restore.add_argument("snapshot", type=Path)
     args = parser.parse_args()
     installation = Installation(args.state, args.project)
-    with project_lock(args.project):
+    with project_lock(installation.project):
         if args.command == "install":
             installation.install(BUNDLE)
+        elif args.command == "backup-config":
+            installation.backup_config(args.local, args.offsite, args.local_keep, args.offsite_keep)
+        elif args.command == "backup":
+            installation.backup()
+        elif args.command == "upgrade":
+            installation.upgrade(args.bundle.resolve())
+        elif args.command in ("restore", "rollback"):
+            installation.restore(BUNDLE, args.snapshot.resolve())
         else:
             installation.private_state()
             if args.command == "health":
@@ -242,9 +360,9 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+    except Exception as error:
         # Never include a subprocess argument list or driver/configuration error.
-        if isinstance(error, ValueError) and type(error) is ValueError:
+        if isinstance(error, Refusal):
             print("Installation refused:", error, file=sys.stderr)
         else:
             print("Installation operation failed; private state was not reset.", file=sys.stderr)

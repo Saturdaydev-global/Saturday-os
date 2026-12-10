@@ -40,6 +40,9 @@ def probe():
         identity = str(uuid.UUID(values["database.uuid"]))
         if values.get("saturday.install.admin_ready") != identity:
             raise ValueError("Private administrator initialization is incomplete")
+        marker = Path("/var/lib/odoo/filestore/saturday/.saturday-identity")
+        if marker.read_text(encoding="ascii").strip() != identity:
+            raise ValueError("Filestore identity does not match the database")
         return identity
 
 

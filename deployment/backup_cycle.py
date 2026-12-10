@@ -51,7 +51,7 @@ def mirror(source: Path, target_root: Path) -> Path:
     with tempfile.TemporaryDirectory(prefix=".pending-", dir=target_root) as temporary:
         staged = Path(temporary) / "snapshot"
         staged.mkdir(mode=0o700)
-        for name in (*PAYLOADS, MANIFEST, "images.json"):
+        for name in (*PAYLOADS, MANIFEST, "images.json", *(("PROVENANCE.sha256",) if (source / "PROVENANCE.sha256").exists() else ())):
             original = source / name
             before = digest(original)
             with original.open("rb") as src, (staged / name).open("xb") as dst:
@@ -61,6 +61,8 @@ def mirror(source: Path, target_root: Path) -> Path:
             if digest(staged / name) != before:
                 raise ValueError(f"Mirror checksum mismatch: {name}")
         verify(staged)
+        if (staged / "PROVENANCE.sha256").exists():
+            verify_metadata(staged)
         sync_dir(staged)
         staged.rename(final)
         sync_dir(target_root)
@@ -84,8 +86,8 @@ def rotate(root: Path, keep: int) -> None:
     sync_dir(root)
 
 
-def protected_root(variable: str) -> Path:
-    path = Path(os.environ[variable])
+def protected_root(variable: str, environment=None) -> Path:
+    path = Path((os.environ if environment is None else environment)[variable])
     if not path.is_absolute() or path.is_symlink() or not path.is_dir():
         raise ValueError(f"{variable} must be a preconfigured absolute directory")
     if path.stat().st_mode & 0o077:
@@ -110,22 +112,38 @@ def record_images(path: Path) -> None:
             ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", image_id],
             text=True,
         ))
-        images[service] = {"image_id": image_id, "repo_digests": refs or []}
+        reference = subprocess.check_output(
+            ["docker", "inspect", "--format", "{{.Config.Image}}", container], text=True,
+        ).strip()
+        images[service] = {"image_id": image_id, "repo_digests": refs or [], "reference": reference}
     path.write_text(json.dumps(images, indent=2) + "\n", encoding="utf-8")
 
 
-def main() -> None:
-    os.umask(0o077)
-    local = protected_root("SAT_BACKUP_LOCAL_ROOT")
-    offsite = protected_root("SAT_BACKUP_OFFSITE_ROOT")
-    local_keep = int(os.environ["SAT_BACKUP_LOCAL_KEEP"])
-    offsite_keep = int(os.environ["SAT_BACKUP_OFFSITE_KEEP"])
+def verify_metadata(directory: Path) -> None:
+    manifest = directory / "PROVENANCE.sha256"
+    digest(manifest)
+    expected = digest(directory / "images.json") + "  images.json\n"
+    if manifest.read_text(encoding="ascii") != expected:
+        raise ValueError("Backup image provenance checksum mismatch")
+
+
+def validate_roots(environment):
+    local = protected_root("SAT_BACKUP_LOCAL_ROOT", environment)
+    offsite = protected_root("SAT_BACKUP_OFFSITE_ROOT", environment)
+    local_keep = int(environment["SAT_BACKUP_LOCAL_KEEP"])
+    offsite_keep = int(environment["SAT_BACKUP_OFFSITE_KEEP"])
     if min(local_keep, offsite_keep) < 1:
         raise ValueError("Retention must be positive")
     if not os.path.ismount(offsite) or local.stat().st_dev == offsite.stat().st_dev:
         raise ValueError("Offsite backup must be a separately mounted filesystem")
     if local in offsite.parents or offsite in local.parents:
         raise ValueError("Backup roots must not overlap")
+    return local, offsite, local_keep, offsite_keep
+
+
+def main(keep_stopped=False):
+    os.umask(0o077)
+    local, offsite, local_keep, offsite_keep = validate_roots(os.environ)
     os.environ["COMPOSE_FILE"]
     os.environ["COMPOSE_PROJECT_NAME"]
     fd = os.open(local / ".backup.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -140,12 +158,16 @@ def main() -> None:
             metadata = Path(temporary) / "images.json"
             record_images(metadata)
             subprocess.run(
-                ["bash", str(Path(__file__).resolve().with_name("backup.sh")), str(staged)],
+                ["bash", str(Path(__file__).resolve().with_name("backup.sh")), str(staged),
+                 *(("--keep-stopped",) if keep_stopped else ())],
                 check=True,
             )
             verify(staged)
             metadata.rename(staged / "images.json")
-            for file in (*PAYLOADS, MANIFEST, "images.json"):
+            (staged / "PROVENANCE.sha256").write_text(
+                digest(staged / "images.json") + "  images.json\n", encoding="ascii")
+            verify_metadata(staged)
+            for file in (*PAYLOADS, MANIFEST, "images.json", "PROVENANCE.sha256"):
                 with (staged / file).open("rb") as stream:
                     os.fsync(stream.fileno())
             sync_dir(staged)
@@ -155,6 +177,7 @@ def main() -> None:
         rotate(local, local_keep)
         rotate(offsite, offsite_keep)
         print(f"Verified local and offsite backup completed: {name}")
+        return snapshot
 
 
 if __name__ == "__main__":
