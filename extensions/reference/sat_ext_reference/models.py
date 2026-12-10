@@ -26,3 +26,8 @@ class ExtensionNavigation(models.AbstractModel):
             entries.append({'key': 'reference', 'name': 'Reference report',
                             'href': '/sat/extensions/reference'})
         return entries
+
+class Settings(models.TransientModel):
+    _inherit = 'res.config.settings'
+
+    sat_reference_enabled = fields.Boolean(related='company_id.sat_reference_enabled', readonly=False)

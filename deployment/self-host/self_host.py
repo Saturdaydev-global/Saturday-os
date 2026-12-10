@@ -86,7 +86,9 @@ def verify_bundle(directory):
             and all(re.fullmatch(r"sha256:[0-9a-f]{64}", release[k]) for k in ("app_id", "postgres_id"))
             and all(IMAGE.fullmatch(release[k]) for k in ("app", "postgres"))
             and release["compose_sha256"] == entries["compose.yaml"], "Invalid release metadata")
-    validate(release.get("extensions", {}), release["version"])
+    extensions = validate(release.get("extensions", {}), release["version"])
+    require((bool(extensions) and IMAGE.fullmatch(release.get("core_image", "")))
+            or (not extensions and "core_image" not in release), "Invalid derived core metadata")
     return release
 
 
@@ -255,6 +257,7 @@ class Installation:
         new_version = tuple(map(int, release["version"].split(".")))
         if extension_only:
             require(new_version == old_version and release["revision"] == active["revision"]
+                    and release.get("core_image") == active.get("core_image", active["app"])
                     and (additions or upgrades), "Extension-only update requires unchanged core and newer extension")
         else:
             require(new_version > old_version, "Upgrade requires a newer approved version")

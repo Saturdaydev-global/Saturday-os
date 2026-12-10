@@ -5,7 +5,7 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend/src ./core
 COPY extensions/reference/frontend/ ./
-RUN npx vite build --base=/sat_ext_reference/static/app/
+RUN npx tsc --noEmit && npx vite build --base=/sat_ext_reference/static/app/
 
 FROM $CORE_IMAGE
 ARG CORE_IMAGE
