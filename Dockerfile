@@ -11,3 +11,4 @@ ARG VCS_REF=unknown
 LABEL org.opencontainers.image.version=$RELEASE_VERSION org.opencontainers.image.revision=$VCS_REF
 COPY --chown=odoo:odoo odoo-addons/saturday_ops /mnt/extra-addons/saturday_ops
 COPY --from=frontend --chown=odoo:odoo /build/dist/ /mnt/extra-addons/saturday_ops/static/app/
+COPY --chown=odoo:odoo deployment/self-host/container_start.py /usr/local/bin/saturday-start.py
