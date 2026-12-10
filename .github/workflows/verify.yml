@@ -262,10 +262,8 @@ jobs:
       - name: Build unsigned installer for verification
         working-directory: frontend
         run: |
-          cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 | Out-Null
+          cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git diff -- src-tauri/Cargo.lock
-          throw 'Lockfile inspection run: commit generated differences and restore strict --locked checks'
           rustup update stable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo install tauri-cli --version 2.13.0 --locked
@@ -274,12 +272,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git ls-files --error-unmatch src-tauri/Cargo.lock
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 | Out-Null
+          cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git diff -- src-tauri/Cargo.lock
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git diff --quiet -- src-tauri/Cargo.lock
-          if ($LASTEXITCODE -eq 1) { throw 'Generated lockfile changed; commit the exact Windows-generated changes before locked verification' }
+          cargo test --manifest-path src-tauri/Cargo.toml --release --locked --bin saturday-os
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --manifest-path src-tauri/Cargo.toml --release --locked --test updater
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
