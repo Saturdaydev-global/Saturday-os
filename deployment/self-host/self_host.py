@@ -244,7 +244,7 @@ class Installation:
             self.wait_health()
         return snapshot
 
-    def upgrade(self, bundle, migration_required=True):
+    def upgrade(self, bundle, migration_required=True, deployment=None):
         active = self.private_state()
         self.require_ready()
         release = verify_bundle(bundle)
@@ -264,6 +264,8 @@ class Installation:
                                               capture=True, file=candidate).strip()
             require(candidate_identity == (self.control / "identity").read_text().strip(),
                     "Candidate needs an explicit migration")
+        if deployment is not None:
+            deployment.preflight(self.compose_file.read_text(), (self.control / "identity").read_text().strip())
         snapshot = self.backup(keep_stopped=True)
         atomic(self.control / "maintenance", "Upgrade in progress\n", 0o444)
         try:
@@ -276,9 +278,14 @@ class Installation:
             require(self.probe() == (self.control / "identity").read_text().strip(),
                     "Migration changed database identity")
             atomic(self.control / "release", release["version"] + "\n" + release["revision"] + "\n", 0o444)
+            if deployment is not None:
+                deployment.stage(candidate.read_text())
             (self.control / "maintenance").unlink()
             sync_dir(self.control)
-            self.compose("up", "-d", "--wait", "odoo")
+            if deployment is None:
+                self.compose("up", "-d", "--wait", "odoo")
+            else:
+                deployment.deploy(candidate.read_text(), (self.control / "identity").read_text().strip())
             self.health()
         except BaseException:
             atomic(self.control / "maintenance", "Upgrade failed; isolated recovery required\n", 0o444)

@@ -1,0 +1,2 @@
+## December 10 — direct Dokploy integration candidate
+Stacked on PR #59. Added restricted optional host API adapter using documented compose.one/update/deploy and deployment.allByCompose, exact project/Raw Compose/env/identity checks, no fresh volumes, scoped credential and maintenance failure path. Contract tests use a simulated API; real Dokploy host is unavailable and must pass disposable acceptance before enabling. No production authorization or deployment.
