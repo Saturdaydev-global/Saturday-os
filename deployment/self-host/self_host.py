@@ -254,7 +254,11 @@ class Installation:
                 "PostgreSQL image changes require a separately rehearsed database upgrade")
         candidate = bundle / "compose.yaml"
         self.compose("config", "--quiet", file=candidate)
-        self.compose("pull", file=candidate)
+        self.compose("pull", "odoo", file=candidate)
+        major = self.compose("run", "--rm", "-T", "--no-deps", "--entrypoint", "python3",
+                             "odoo", "-c", "import odoo.release; print(odoo.release.version_info[0])",
+                             capture=True, file=candidate).strip()
+        require(major == "19", "Automatic Odoo major version changes are not supported")
         if not migration_required:
             candidate_identity = self.compose("run", "--rm", "-T", "--no-deps", "odoo", "probe",
                                               capture=True, file=candidate).strip()

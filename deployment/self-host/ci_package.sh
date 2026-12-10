@@ -20,8 +20,15 @@ package() {
 }
 docker build --build-arg RELEASE_VERSION="$version" --build-arg VCS_REF="$revision" -t sat-package-base:local .
 package "$version" sat-package-base:local
-docker build --build-arg RELEASE_VERSION="$next" --build-arg VCS_REF="$revision" -t sat-package-next:local .
+# Disposable synthetic feature release: actually change both compiled UI and addon
+# source. These images are local rehearsal fixtures, never published.
+mkdir "$work/next-source"
+git archive HEAD | tar -x -C "$work/next-source"
+sed -i 's/Stock finder/Stock lookup/g' "$work/next-source/frontend/src/components/OperationsNav.tsx"
+printf '\n# Synthetic incremental addon change for disposable registry measurement.\n' >> "$work/next-source/odoo-addons/saturday_ops/controllers/operations.py"
+docker build --build-arg RELEASE_VERSION="$next" --build-arg VCS_REF="$revision" -t sat-package-next:local "$work/next-source"
 package "$next" sat-package-next:local
+python3 deployment/self-host/ci_registry_delta.py "$version" "$next"
 mkdir "$work/failure"
 cat > "$work/failure/odoo" <<'SH'
 #!/bin/sh

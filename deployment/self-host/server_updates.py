@@ -18,7 +18,11 @@ from self_host import Installation, atomic, project_lock, verify_bundle
 
 
 def trusted_file(path):
+    registry.require(path.is_absolute() and path == path.resolve(), "Use an absolute trusted file path")
     info = path.stat()
+    parent = path.parent.stat()
+    registry.require(parent.st_uid == os.geteuid() and not parent.st_mode & 0o022,
+                     "Update trust directory must be private to the host operator")
     registry.require(path.is_file() and not path.is_symlink()
                      and info.st_uid == os.geteuid() and not info.st_mode & 0o022,
                      "Update trust configuration must be owned by the host operator")
@@ -101,6 +105,9 @@ def execute(installation, config_path, action, approval):
         registry.require((release["version"], release["app"], release["postgres"]) ==
                          (manifest["server_version"], manifest["image"], manifest["postgres_image"]),
                          "Package metadata differs from approved release")
+        expected_compose = installation.compose_file.read_text().replace(active["app"], manifest["image"])
+        registry.require((candidate / "compose.yaml").read_text() == expected_compose,
+                         "Compose changes beyond the approved application image require manual maintenance")
         record(state, "updating", **fields)
         snapshot = installation.upgrade(candidate, migration_required=manifest["migration_required"])
     record(state, "installed", **{**fields, "installed": manifest["server_version"],
