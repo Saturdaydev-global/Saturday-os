@@ -2802,6 +2802,8 @@ dependencies = [
 name = "saturday-os"
 version = "0.1.0"
 dependencies = [
+ "reqwest",
+ "sha2",
  "serde_json",
  "tauri",
  "tauri-build",

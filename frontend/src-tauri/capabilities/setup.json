@@ -1,0 +1,10 @@
+{
+  "identifier": "setup",
+  "description": "Bundled local server setup only; remote business windows have no IPC capabilities",
+  "windows": [
+    "setup"
+  ],
+  "permissions": [
+    "core:default"
+  ]
+}
