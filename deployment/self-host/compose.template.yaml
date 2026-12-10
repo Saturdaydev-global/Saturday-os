@@ -15,7 +15,7 @@ services:
         bind:
           create_host_path: false
     healthcheck:
-      test: [CMD-SHELL, 'pg_isready -U odoo -d postgres']
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U odoo -d postgres']
       interval: 5s
       timeout: 3s
       retries: 30

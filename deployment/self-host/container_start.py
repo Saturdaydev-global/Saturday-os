@@ -1,3 +1,4 @@
+import ast
 import configparser
 import json
 import os
@@ -29,8 +30,9 @@ def probe():
         if not cursor.fetchone():
             return "absent"
     with connect("saturday") as connection, connection.cursor() as cursor:
-        cursor.execute("SELECT state FROM ir_module_module WHERE name = %s", ("saturday_ops",))
-        if cursor.fetchone() != ("installed",):
+        cursor.execute("SELECT state, latest_version FROM ir_module_module WHERE name = %s", ("saturday_ops",))
+        manifest = ast.literal_eval(Path("/mnt/extra-addons/saturday_ops/__manifest__.py").read_text())
+        if cursor.fetchone() != ("installed", manifest["version"]):
             raise ValueError("Saturday OS module is not installed")
         cursor.execute(
             "SELECT key, value FROM ir_config_parameter WHERE key IN (%s, %s)",
@@ -49,6 +51,9 @@ def probe():
 def ready():
     if (CONTROL / "maintenance").exists():
         raise ValueError("Maintenance is active")
+    release = os.environ["SATURDAY_RELEASE_VERSION"] + "\n" + os.environ["SATURDAY_RELEASE_REVISION"] + "\n"
+    if (CONTROL / "release").read_text(encoding="ascii") != release:
+        raise ValueError("Image release differs from the active installation")
     expected = (CONTROL / "identity").read_text(encoding="ascii").strip()
     actual = probe()
     if not expected or actual != expected:

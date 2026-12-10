@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from uuid import UUID
 
 import backup_cycle
@@ -78,6 +79,9 @@ def verify_bundle(directory):
             "Incomplete package")
     release = json.loads((directory / "release.json").read_text())
     require(re.fullmatch(r"\d+\.\d+\.\d+", release["version"])
+            and re.fullmatch(r"[0-9a-f]{40}", release["revision"])
+            and release["architecture"] == "linux/amd64"
+            and all(re.fullmatch(r"sha256:[0-9a-f]{64}", release[k]) for k in ("app_id", "postgres_id"))
             and all(IMAGE.fullmatch(release[k]) for k in ("app", "postgres"))
             and release["compose_sha256"] == entries["compose.yaml"], "Invalid release metadata")
     return release
@@ -109,7 +113,7 @@ class Installation:
         self.compose_file = state / "compose.yaml"
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith("COMPOSE_") and k not in ("SAT_STATE_DIR", "SAT_PROJECT_NAME")}
-        self.env.update(SAT_STATE_DIR=str(state), SAT_PROJECT_NAME=project,
+        self.env.update(COMPOSE_DISABLE_ENV_FILE="1", SAT_STATE_DIR=str(state), SAT_PROJECT_NAME=project,
                         COMPOSE_FILE=str(self.compose_file), COMPOSE_PROJECT_NAME=project)
 
     def compose(self, *args, capture=False, data=None, file=None):
@@ -142,6 +146,10 @@ class Installation:
         require(HEX.fullmatch(password) and options["db_password"] == password
                 and HEX.fullmatch(options["admin_passwd"]) and password != options["admin_passwd"],
                 "Inconsistent installation credentials")
+        expected = json.loads((self.state / "secrets/checksums.json").read_text())
+        require(expected == {name: digest(self.state / "secrets" / name)
+                             for name in ("pg-password", "odoo.conf")},
+                "Credential files changed; approved recovery or rotation required")
         metadata = json.loads((self.state / "release.json").read_text())
         require(digest(self.compose_file) == metadata["compose_sha256"], "Active Compose was modified")
         return metadata
@@ -167,7 +175,11 @@ class Installation:
                 "workers = 0\nmax_cron_threads = 1\n"
             )
             atomic(staged / "secrets/odoo.conf", config, 0o444)
+            atomic(staged / "secrets/checksums.json", json.dumps({
+                name: digest(staged / "secrets" / name) for name in ("pg-password", "odoo.conf")
+            }) + "\n")
             atomic(staged / "control/identity", "", 0o444)
+            atomic(staged / "control/release", release["version"] + "\n" + release["revision"] + "\n", 0o444)
             atomic(staged / "project", self.project + "\n")
             atomic(staged / "compose.yaml", (bundle / "compose.yaml").read_text())
             atomic(staged / "release.json", json.dumps(release) + "\n")
@@ -207,13 +219,22 @@ class Installation:
         environment = dict(self.env, **values)
         # Reuse the same project lock for upgrades and the scheduled backup command.
         original = dict(os.environ)
+        if keep_stopped:
+            atomic(self.control / "maintenance", "Pre-upgrade backup in progress\n", 0o444)
         try:
             os.environ.clear()
             os.environ.update(environment)
-            return backup_cycle.main(keep_stopped=keep_stopped)
+            snapshot = backup_cycle.main(keep_stopped=keep_stopped)
+        except BaseException:
+            if keep_stopped:
+                self.compose("stop", "odoo")
+            raise
         finally:
             os.environ.clear()
             os.environ.update(original)
+        if not keep_stopped:
+            self.wait_health()
+        return snapshot
 
     def upgrade(self, bundle):
         active = self.private_state()
@@ -227,8 +248,6 @@ class Installation:
         self.compose("config", "--quiet", file=candidate)
         self.compose("pull", file=candidate)
         snapshot = self.backup(keep_stopped=True)
-        # Keep normal startup blocked before running any migration. If interrupted
-        # after backup but before this write, the old database is still unchanged.
         atomic(self.control / "maintenance", "Upgrade in progress\n", 0o444)
         try:
             self.compose("stop", "odoo")
@@ -238,6 +257,7 @@ class Installation:
             atomic(self.state / "release.json", json.dumps(release) + "\n")
             require(self.probe() == (self.control / "identity").read_text().strip(),
                     "Migration changed database identity")
+            atomic(self.control / "release", release["version"] + "\n" + release["revision"] + "\n", 0o444)
             (self.control / "maintenance").unlink()
             sync_dir(self.control)
             self.compose("up", "-d", "--wait", "odoo")
@@ -257,7 +277,9 @@ class Installation:
         backup_cycle.verify_metadata(snapshot)
         images = json.loads((snapshot / "images.json").read_text())
         require(images["odoo"]["reference"] == release["app"]
-                and images["db"]["reference"] == release["postgres"],
+                and images["db"]["reference"] == release["postgres"]
+                and images["odoo"]["image_id"] == release["app_id"]
+                and images["db"]["image_id"] == release["postgres_id"],
                 "Recovery package does not match the backed-up image references")
         self.create_state(bundle, release)
         atomic(self.control / "maintenance", "Isolated restoration\n", 0o444)
@@ -271,9 +293,28 @@ class Installation:
         print("Isolated restore staged; inspect records and attachments through the native shell.")
         print("Maintenance remains active. No public route or automatic cutover was created.")
 
+    def running_images(self, release):
+        for service, key in (("db", "postgres_id"), ("odoo", "app_id")):
+            container = self.compose("ps", "-q", service, capture=True).strip()
+            require(container and "\n" not in container, "Expected one running " + service)
+            image = run(["docker", "inspect", "--format", "{{.Image}}", container], capture=True).strip()
+            require(image == release[key], "Running image differs from approved package")
+
     def health(self):
+        release = self.private_state()
+        self.running_images(release)
         self.compose("exec", "-T", "odoo", "python3", "/usr/local/bin/saturday-start.py", "health")
         print("Saturday OS database and application identity verified")
+
+    def wait_health(self):
+        for attempt in range(60):
+            try:
+                self.health()
+                return
+            except (Refusal, subprocess.CalledProcessError):
+                if attempt == 59:
+                    raise
+                time.sleep(2)
 
     def install(self, bundle):
         release = verify_bundle(bundle)
@@ -289,6 +330,13 @@ class Installation:
                 volume = self.project + "_" + suffix
                 run(["docker", "volume", "inspect", "--format", "{{.Name}}", volume], capture=True)
         self.compose("config", "--quiet")
+        if identity:
+            running = self.compose("ps", "--status", "running", "--services", capture=True).splitlines()
+            if "db" in running and "odoo" in running:
+                self.require_ready()
+                self.wait_health()
+                print("Existing installation verified; credentials and volumes unchanged.")
+                return
         self.compose("pull")
         self.compose("up", "-d", "--wait", "db")
         identity = (self.control / "identity").read_text().strip()
@@ -350,10 +398,12 @@ def main():
             if args.command == "health":
                 installation.health()
             else:
-                require(installation.probe() == (installation.control / "identity").read_text().strip(),
-                        "Administrator setup not verified")
-                print("Initial login: admin. Retrieve the password privately from:",
-                      installation.state / "secrets/initial-admin")
+                installation.require_ready()
+                initial = installation.state / "secrets/initial-admin"
+                if initial.is_file():
+                    print("Initial login: admin. Retrieve the password privately from:", initial)
+                else:
+                    print("Initial password file was removed; use the current administrator credentials.")
                 print("If already changed, use the current password. No credentials were overwritten.")
 
 

@@ -9,6 +9,7 @@ FROM odoo:19.0-20261203@sha256:bbd1adfd309c51fe0f37bb5393cd7af7daf4b0618abffefea
 ARG RELEASE_VERSION=dev
 ARG VCS_REF=unknown
 LABEL org.opencontainers.image.version=$RELEASE_VERSION org.opencontainers.image.revision=$VCS_REF
+ENV SATURDAY_RELEASE_VERSION=$RELEASE_VERSION SATURDAY_RELEASE_REVISION=$VCS_REF
 COPY --chown=odoo:odoo odoo-addons/saturday_ops /mnt/extra-addons/saturday_ops
 COPY --from=frontend --chown=odoo:odoo /build/dist/ /mnt/extra-addons/saturday_ops/static/app/
 COPY --chown=odoo:odoo deployment/self-host/container_start.py /usr/local/bin/saturday-start.py
