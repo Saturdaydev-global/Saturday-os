@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import json
 import tempfile
+import sys
 from unittest.mock import patch
 import zipfile
 import unittest
@@ -22,7 +23,8 @@ class ReleasePackage(unittest.TestCase):
         spec = importlib.util.spec_from_file_location(
             "build_bundle", ROOT / "deployment/self-host/build_bundle.py")
         builder = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(builder)
+        with patch.object(sys, 'path', [str(ROOT / 'deployment/self-host'), *sys.path]):
+            spec.loader.exec_module(builder)
         app = "example.invalid/saturday@sha256:" + "a" * 64
         postgres = "postgres@sha256:" + "b" * 64
         revision = "c" * 40
@@ -44,7 +46,7 @@ class ReleasePackage(unittest.TestCase):
                                  "restore.sh", "backup_cycle.py", "saturday-backup.timer",
                                  "saturday-backup.service", "saturday-backup-alert.service",
                                  "release_registry.py", "server_updates.py", "layer_delta.py",
-                                 "saturday-update.service", "saturday-update.timer"} <= names)
+                                 "saturday-update.service", "saturday-update.timer", "extension_policy.py", "EXTENSIONS.md"} <= names)
                 compose = archive.read("compose.yaml").decode()
                 self.assertIn(app, compose)
                 self.assertIn(postgres, compose)

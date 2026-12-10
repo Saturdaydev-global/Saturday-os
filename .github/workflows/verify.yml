@@ -56,6 +56,10 @@ jobs:
         run: python -m unittest deployment.test_release_package -v
       - name: Verify signed server release discovery and policy
         run: python deployment/self-host/test_release_registry.py -v
+      - name: Verify restricted Dokploy deployment contract
+        run: python deployment/self-host/test_dokploy_deploy.py -v
+      - name: Verify extension compatibility policy
+        run: python deployment/self-host/test_extension_policy.py -v
       - name: Test backup copying and retention
         run: python -m unittest deployment.test_backup_cycle -v
       - name: Resolve the exact PostgreSQL image
@@ -259,6 +263,21 @@ jobs:
           python-version: '3.12'
       - name: Test generated immutable installation packages on disposable infrastructure
         run: bash deployment/self-host/ci_package.sh
+  extensions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.16.0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.56.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Rehearse native customer extension lifecycle on disposable deployments
+        run: bash deployment/self-host/ci_extensions.sh
   windows:
     runs-on: windows-latest
     timeout-minutes: 50
@@ -363,7 +382,7 @@ jobs:
           retention-days: 7
   publish-draft:
     if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
-    needs: [checks, windows, self-host-package]
+    needs: [checks, windows, self-host-package, extensions]
     environment: release
     concurrency:
       group: saturday-release-publication

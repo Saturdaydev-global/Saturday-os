@@ -2,6 +2,7 @@ from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 import json
 import os
+import re
 from zoneinfo import ZoneInfo
 
 from odoo import http
@@ -99,7 +100,19 @@ class SaturdayOperations(http.Controller):
 
     @http.route('/sat/api/navigation', type='http', auth='user', methods=['GET'])
     def navigation(self):
-        return json_response(navigation_capabilities())
+        capabilities = navigation_capabilities()
+        entries = request.env['sat.extension.navigation']._entries()
+        seen = set()
+        extensions = []
+        for entry in entries:
+            key, name, href = entry['key'], entry['name'], entry['href']
+            if (not re.fullmatch(r'[a-z][a-z0-9-]{0,62}', key) or key in seen
+                    or not isinstance(name, str) or not 0 < len(name) <= 80
+                    or href != '/sat/extensions/' + key):
+                raise ValueError('Invalid installed extension navigation entry')
+            seen.add(key)
+            extensions.append({'key': key, 'name': name, 'href': href})
+        return json_response(dict(capabilities, extensions=extensions))
 
     @http.route('/sat/api/updates', type='http', auth='user', methods=['GET'])
     def updates(self):

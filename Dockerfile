@@ -6,6 +6,7 @@ COPY frontend/ ./
 RUN npm run build
 FROM odoo:19.0-20261203@sha256:bbd1adfd309c51fe0f37bb5393cd7af7daf4b0618abffefea7809659a33d73a0
 COPY --chown=odoo:odoo deployment/self-host/container_start.py /usr/local/bin/saturday-start.py
+COPY --chown=odoo:odoo deployment/self-host/extension_policy.py /usr/local/bin/extension_policy.py
 COPY --chown=odoo:odoo odoo-addons/saturday_ops /mnt/extra-addons/saturday_ops
 COPY --from=frontend --chown=odoo:odoo /build/dist/ /mnt/extra-addons/saturday_ops/static/app/
 ARG RELEASE_VERSION=dev
