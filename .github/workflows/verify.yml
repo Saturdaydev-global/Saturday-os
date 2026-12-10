@@ -408,6 +408,6 @@ jobs:
           cp docs/INSTALL-DOKPLOY.md release-output/INSTALL-DOKPLOY.md
           cp docs/RELEASE-NOTES-0.1.0.md release-output/RELEASE-NOTES.md
           cp docs/LICENSING.md release-output/LICENSING.md
-          (cd release-output && sha256sum * > SHA256SUMS)
+          (cd release-output && sha256sum .env.example * > SHA256SUMS)
           test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Saturday OS $version" --notes-file docs/RELEASE-NOTES-0.1.0.md release-output/*
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Saturday OS $version" --notes-file docs/RELEASE-NOTES-0.1.0.md release-output/.env.example release-output/*
