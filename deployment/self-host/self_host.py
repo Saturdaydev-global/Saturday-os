@@ -302,6 +302,9 @@ class Installation:
             atomic(self.control / "release", release["version"] + "\n" + release["revision"] + "\n", 0o444)
             (self.control / "maintenance").unlink()
             sync_dir(self.control)
+            require(self.compose("run", "--rm", "-T", "--no-deps", "odoo", "ready",
+                                 capture=True).strip() == (self.control / "identity").read_text().strip(),
+                    "Candidate readiness mismatch before service startup")
             self.compose("up", "-d", "--wait", "odoo")
             self.health()
         except BaseException:
