@@ -4,7 +4,7 @@ import type {ReactNode} from 'react';
 interface AppShellProps {
   children: ReactNode;
   offline: boolean;
-  active?: 'stock' | 'sales' | 'dashboard';
+  active?: 'stock' | 'sales' | 'dashboard' | 'updates';
 }
 
 export function AppShell({children, offline, active='stock'}: AppShellProps) {

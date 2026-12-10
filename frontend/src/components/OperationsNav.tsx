@@ -10,6 +10,7 @@ const destinations=[
   {key:'directory',href:'/sat/employees/directory',name:'Employee directory'},
   {key:'attendanceHistory',href:'/sat/employees/attendance-history',name:'Attendance reports'},
   {key:'salary',href:'/sat/employees/wages',name:'Salary records'},
+  {key:'updates',href:'/sat/?view=updates',name:'Updates'},
 ] as const;
 type Destination=typeof destinations[number]['key'];
 type Capabilities=Record<Destination,boolean>;

@@ -47,11 +47,21 @@ def record(state, status, **fields):
     status_file = state / "update-status.json"
     previous = json.loads(status_file.read_text()) if status_file.exists() else {}
     value = {"time": datetime.now(timezone.utc).isoformat(), "status": status, **fields}
-    atomic(status_file, json.dumps({**previous, **value}) + "\n")
+    current = {**previous, **value}
+    atomic(status_file, json.dumps(current) + "\n")
     with (state / "update-history.jsonl").open("a", encoding="utf-8") as history:
         history.write(json.dumps(value) + "\n")
         history.flush()
         os.fsync(history.fileno())
+    # Only a bounded, sanitized projection crosses the read-only container mount.
+    public_fields = ("time", "status", "available", "desktop", "min_desktop", "channel", "policy",
+                     "maintenance_hour_utc", "notes", "migration_required", "security", "decision")
+    projection = {key: current[key] for key in public_fields if key in current}
+    public_file = state / "control/update-status.json"
+    old = json.loads(public_file.read_text()).get("history", []) if public_file.exists() else []
+    projection["history"] = (old + [{key: value[key] for key in ("time", "status", "available")
+                                      if key in value}])[-30:]
+    atomic(public_file, json.dumps(projection) + "\n", 0o444)
 
 
 def execute(installation, config_path, action, approval):

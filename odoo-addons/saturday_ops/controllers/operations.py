@@ -1,5 +1,7 @@
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
+import json
+import os
 from zoneinfo import ZoneInfo
 
 from odoo import http
@@ -53,7 +55,8 @@ def navigation_capabilities():
         'attendance': attendance, 'directory': hr, 'salary': hr,
         'attendanceHistory': attendance and hr,
     }
-    return dict(capabilities, dashboard=any(capabilities.values()))
+    return dict(capabilities, dashboard=any(capabilities.values()),
+                updates=user.has_group('base.group_system'))
 
 
 class SaturdayOperations(http.Controller):
@@ -74,7 +77,7 @@ class SaturdayOperations(http.Controller):
             destination = 'production'
         elif area == 'purchasing':
             destination = 'purchasing'
-        elif view in ('sales', 'dashboard'):
+        elif view in ('sales', 'dashboard', 'updates'):
             destination = view
         else:
             destination = 'stock'
@@ -97,6 +100,42 @@ class SaturdayOperations(http.Controller):
     @http.route('/sat/api/navigation', type='http', auth='user', methods=['GET'])
     def navigation(self):
         return json_response(navigation_capabilities())
+
+    @http.route('/sat/api/updates', type='http', auth='user', methods=['GET'])
+    def updates(self):
+        if not request.env.user.has_group('base.group_system'):
+            raise Forbidden('Administrator access is required.')
+        control = Path('/run/saturday-control')
+
+        def read_status(name):
+            try:
+                with (control / name).open('rb') as stream:
+                    data = stream.read(128 * 1024 + 1)
+                if len(data) > 128 * 1024:
+                    return {}
+                value = json.loads(data)
+                return value if isinstance(value, dict) else {}
+            except (OSError, ValueError):
+                return {}
+
+        status = read_status('update-status.json')
+        backup = read_status('backup-status.json')
+        return json_response({
+            'installed': os.environ.get('SATURDAY_RELEASE_VERSION', 'development'),
+            'available': status.get('available'),
+            'desktop': status.get('desktop'),
+            'channel': status.get('channel'),
+            'policy': status.get('policy'),
+            'maintenance_hour_utc': status.get('maintenance_hour_utc'),
+            'status': status.get('status', 'not-configured'),
+            'decision': status.get('decision'),
+            'checked_at': status.get('time'),
+            'notes': status.get('notes'),
+            'security': status.get('security'),
+            'migration_required': status.get('migration_required'),
+            'last_successful_backup': backup.get('completed_at'),
+            'history': status.get('history', []),
+        })
 
     @http.route('/sat/api/dashboard', type='http', auth='user', methods=['GET'])
     def dashboard(self):

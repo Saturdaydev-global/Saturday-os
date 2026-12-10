@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 from uuid import UUID
+from datetime import datetime, timezone
 
 import backup_cycle
 
@@ -231,6 +232,7 @@ class Installation:
             os.environ.clear()
             os.environ.update(environment)
             snapshot = backup_cycle.main(keep_stopped=keep_stopped)
+            atomic(self.control / "backup-status.json", json.dumps({"completed_at": datetime.now(timezone.utc).isoformat()}) + "\n", 0o444)
         except BaseException:
             if keep_stopped:
                 self.compose("stop", "odoo")
