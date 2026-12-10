@@ -242,7 +242,7 @@ class Installation:
             self.wait_health()
         return snapshot
 
-    def upgrade(self, bundle):
+    def upgrade(self, bundle, migration_required=True):
         active = self.private_state()
         self.require_ready()
         release = verify_bundle(bundle)
@@ -253,12 +253,18 @@ class Installation:
         candidate = bundle / "compose.yaml"
         self.compose("config", "--quiet", file=candidate)
         self.compose("pull", file=candidate)
+        if not migration_required:
+            candidate_identity = self.compose("run", "--rm", "-T", "--no-deps", "odoo", "probe",
+                                              capture=True, file=candidate).strip()
+            require(candidate_identity == (self.control / "identity").read_text().strip(),
+                    "Candidate needs an explicit migration")
         snapshot = self.backup(keep_stopped=True)
         atomic(self.control / "maintenance", "Upgrade in progress\n", 0o444)
         try:
             self.compose("stop", "odoo")
-            self.native("-c", CONFIG, "-d", "saturday", "-u", "saturday_ops",
-                        "--max-cron-threads=0", "--stop-after-init", "--no-http", file=candidate)
+            if migration_required:
+                self.native("-c", CONFIG, "-d", "saturday", "-u", "saturday_ops",
+                            "--max-cron-threads=0", "--stop-after-init", "--no-http", file=candidate)
             atomic(self.compose_file, candidate.read_text())
             atomic(self.state / "release.json", json.dumps(release) + "\n")
             require(self.probe() == (self.control / "identity").read_text().strip(),

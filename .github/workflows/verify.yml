@@ -50,6 +50,8 @@ jobs:
         run: bash deployment/test_restore_manifest.sh
       - name: Check distributable release package
         run: python -m unittest deployment.test_release_package -v
+      - name: Verify signed server release discovery and policy
+        run: python deployment/self-host/test_release_registry.py -v
       - name: Test backup copying and retention
         run: python -m unittest deployment.test_backup_cycle -v
       - name: Resolve the exact PostgreSQL image
