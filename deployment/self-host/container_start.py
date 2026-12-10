@@ -26,9 +26,16 @@ def connect(database):
 
 def probe():
     with connect("postgres") as connection, connection.cursor() as cursor:
-        cursor.execute("SELECT 1 FROM pg_database WHERE datname = %s", ("saturday",))
-        if not cursor.fetchone():
+        cursor.execute(
+            "SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolcanlogin FROM pg_roles WHERE rolname = current_user")
+        if cursor.fetchone() != (False, False, False, False, True):
+            raise ValueError("Database application role has unexpected privileges")
+        cursor.execute("SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = %s", ("saturday",))
+        owner = cursor.fetchone()
+        if not owner:
             return "absent"
+        if owner != ("odoo",):
+            raise ValueError("Unexpected database owner")
     with connect("saturday") as connection, connection.cursor() as cursor:
         cursor.execute("SELECT state, latest_version FROM ir_module_module WHERE name = %s", ("saturday_ops",))
         manifest = ast.literal_eval(Path("/mnt/extra-addons/saturday_ops/__manifest__.py").read_text())

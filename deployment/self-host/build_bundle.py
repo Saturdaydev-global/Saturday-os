@@ -39,7 +39,7 @@ def build(output, version, revision, app, postgres):
                    architecture="linux/amd64", app_id=app_info["Id"], postgres_id=db_info["Id"],
                    compose_sha256=hashlib.sha256(compose).hexdigest())
     payloads = {"compose.yaml": compose, "release.json": (json.dumps(release, indent=2) + "\n").encode()}
-    sources = [HERE / "self_host.py", HERE / "initial_admin.py", HERE / "INSTALL.md",
+    sources = [HERE / "self_host.py", HERE / "initial_admin.py", HERE / "provision_db.sh", HERE / "INSTALL.md",
                *[HERE / "guides" / name for name in GUIDES],
                *[ROOT / "deployment" / name for name in ("backup.sh", "restore.sh", "backup_cycle.py")],
                *sorted((ROOT / "deployment/systemd").glob("saturday-backup*")),

@@ -75,7 +75,7 @@ def verify_bundle(directory):
         require(digest(directory / name) == checksum, "Package checksum mismatch: " + name)
         entries[name] = checksum
     require({"compose.yaml", "release.json", "self_host.py", "initial_admin.py",
-             "backup.sh", "restore.sh", "backup_cycle.py"} <= entries.keys(),
+             "backup.sh", "restore.sh", "backup_cycle.py", "provision_db.sh"} <= entries.keys(),
             "Incomplete package")
     release = json.loads((directory / "release.json").read_text())
     require(re.fullmatch(r"\d+\.\d+\.\d+", release["version"])
@@ -134,21 +134,23 @@ class Installation:
         for directory in (self.state / "secrets", self.control):
             require(directory.is_dir() and not directory.is_symlink(), "Invalid state directory")
         require(not (self.state / "secrets").stat().st_mode & 0o077, "Secret directory is not private")
-        for name in ("pg-password", "odoo.conf"):
+        for name in ("pg-password", "pg-admin-password", "odoo.conf"):
             file = self.state / "secrets" / name
             require(file.is_file() and not file.is_symlink() and file.stat().st_uid == os.geteuid()
                     and file.stat().st_mode & 0o777 == 0o444, "Missing or unsafe credential file")
         password = (self.state / "secrets" / "pg-password").read_text().strip()
+        pg_admin = (self.state / "secrets" / "pg-admin-password").read_text().strip()
         config = configparser.ConfigParser(interpolation=None)
         with (self.state / "secrets" / "odoo.conf").open() as source:
             config.read_file(source)
         options = config["options"]
         require(HEX.fullmatch(password) and options["db_password"] == password
-                and HEX.fullmatch(options["admin_passwd"]) and password != options["admin_passwd"],
+                and HEX.fullmatch(options["admin_passwd"]) and HEX.fullmatch(pg_admin)
+                and len({password, pg_admin, options["admin_passwd"]}) == 3,
                 "Inconsistent installation credentials")
         expected = json.loads((self.state / "secrets/checksums.json").read_text())
         require(expected == {name: digest(self.state / "secrets" / name)
-                             for name in ("pg-password", "odoo.conf")},
+                             for name in ("pg-password", "pg-admin-password", "odoo.conf")},
                 "Credential files changed; approved recovery or rotation required")
         metadata = json.loads((self.state / "release.json").read_text())
         require(digest(self.compose_file) == metadata["compose_sha256"], "Active Compose was modified")
@@ -164,8 +166,9 @@ class Installation:
             (staged / "control").chmod(0o755)
             # Container UIDs differ; only the explicitly mounted file is readable inside
             # each container. The host parent and secrets directory are both 0700.
-            db, master, admin = (secrets.token_hex(32) for _ in range(3))
+            db, pg_admin, master, admin = (secrets.token_hex(32) for _ in range(4))
             atomic(staged / "secrets/pg-password", db + "\n", 0o444)
+            atomic(staged / "secrets/pg-admin-password", pg_admin + "\n", 0o444)
             atomic(staged / "secrets/initial-admin", admin + "\n", 0o444)
             config = (
                 "[options]\nadmin_passwd = " + master + "\ndb_password = " + db +
@@ -176,7 +179,7 @@ class Installation:
             )
             atomic(staged / "secrets/odoo.conf", config, 0o444)
             atomic(staged / "secrets/checksums.json", json.dumps({
-                name: digest(staged / "secrets" / name) for name in ("pg-password", "odoo.conf")
+                name: digest(staged / "secrets" / name) for name in ("pg-password", "pg-admin-password", "odoo.conf")
             }) + "\n")
             atomic(staged / "control/identity", "", 0o444)
             atomic(staged / "control/release", release["version"] + "\n" + release["revision"] + "\n", 0o444)
@@ -188,6 +191,9 @@ class Installation:
         finally:
             if staged.exists():
                 shutil.rmtree(staged)
+
+    def provision_database(self, bundle):
+        run(["bash", str(bundle / "provision_db.sh")], env=self.env)
 
     def probe(self):
         value = self.compose("run", "--rm", "-T", "--no-deps", "odoo", "probe", capture=True).strip()
@@ -284,7 +290,8 @@ class Installation:
         self.create_state(bundle, release)
         atomic(self.control / "maintenance", "Isolated restoration\n", 0o444)
         self.compose("pull")
-        run(["bash", str(bundle / "restore.sh"), str(snapshot), "--new-instance"], env=self.env)
+        run(["bash", str(bundle / "restore.sh"), str(snapshot), "--new-instance"],
+            env=dict(self.env, SAT_DB_PROVISION_SCRIPT=str(bundle / "provision_db.sh")))
         actual = self.probe()
         require(actual != "absent", "Restored database is missing")
         atomic(self.control / "identity", actual + "\n", 0o444)
@@ -340,10 +347,9 @@ class Installation:
         self.compose("pull")
         self.compose("up", "-d", "--wait", "db")
         identity = (self.control / "identity").read_text().strip()
-        actual = self.probe()
-        if actual == "absent":
-            require(not identity and fresh, "Database missing from existing installation; recovery required")
-            self.compose("exec", "-T", "db", "createdb", "-U", "odoo", "saturday")
+        if fresh:
+            require(not identity, "Unexpected identity on fresh installation")
+            self.provision_database(bundle)
             self.native("-c", CONFIG, "-d", "saturday", "-i", "saturday_ops",
                         "--without-demo=all", "--max-cron-threads=0", "--stop-after-init", "--no-http")
             admin_file = self.state / "secrets/initial-admin"
@@ -352,8 +358,11 @@ class Installation:
                         extra=("-v", str(admin_file) + ":/run/saturday-initial-admin:ro"))
             actual = self.probe()
             require(actual != "absent", "Initialization did not complete")
-        elif identity:
-            require(identity == actual, "Database identity changed; recovery required")
+        else:
+            actual = self.probe()
+            require(actual != "absent", "Database missing from existing installation; recovery required")
+            if identity:
+                require(identity == actual, "Database identity changed; recovery required")
         # A crash after the atomic administrator transaction can be resumed by
         # checking the actual module, administrator completion and database UUID.
         atomic(self.control / "identity", actual + "\n", 0o444)

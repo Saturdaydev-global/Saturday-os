@@ -4,8 +4,8 @@ services:
     image: __POSTGRES_IMAGE__
     environment:
       POSTGRES_DB: postgres
-      POSTGRES_USER: odoo
-      POSTGRES_PASSWORD_FILE: /run/secrets/pg-password
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg-admin-password
     volumes:
       - pgdata:/var/lib/postgresql/data
       - type: bind
@@ -14,8 +14,14 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ${SAT_STATE_DIR:-/opt/saturday-os/state}/secrets/pg-admin-password
+        target: /run/secrets/pg-admin-password
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
-      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U odoo -d postgres']
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U postgres -d postgres']
       interval: 5s
       timeout: 3s
       retries: 30

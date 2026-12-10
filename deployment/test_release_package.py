@@ -40,7 +40,7 @@ class ReleasePackage(unittest.TestCase):
             with zipfile.ZipFile(output) as archive:
                 names = set(archive.namelist())
                 self.assertTrue(set(builder.GUIDES) <= names)
-                self.assertTrue({"self_host.py", "initial_admin.py", "backup.sh",
+                self.assertTrue({"self_host.py", "initial_admin.py", "provision_db.sh", "backup.sh",
                                  "restore.sh", "backup_cycle.py", "saturday-backup.timer",
                                  "saturday-backup.service", "saturday-backup-alert.service"} <= names)
                 compose = archive.read("compose.yaml").decode()

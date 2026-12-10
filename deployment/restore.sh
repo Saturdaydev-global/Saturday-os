@@ -26,7 +26,11 @@ if [[ -n "$volumes" ]]; then
   exit 1
 fi
 docker compose up -d --wait db
-docker compose exec -T db createdb -U odoo saturday
+if [[ -n "${SAT_DB_PROVISION_SCRIPT:-}" ]]; then
+    bash "$SAT_DB_PROVISION_SCRIPT"
+else
+    docker compose exec -T db createdb -U odoo saturday
+fi
 docker compose exec -T db pg_restore -U odoo --exit-on-error --no-owner -d saturday < "$source_dir/database.dump"
 docker compose run --rm -T --no-deps --entrypoint sh odoo -c 'test ! -e /var/lib/odoo/filestore/saturday && tar -xzf - -C /var/lib/odoo' < "$source_dir/filestore.tar.gz"
 echo "Restore staged. Start Odoo only on an isolated test network; inspect data before any cutover."

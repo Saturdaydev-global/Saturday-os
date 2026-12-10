@@ -81,6 +81,8 @@ def rotate(root: Path, keep: int) -> None:
     # Never delete an unrecognized, partial, or corrupt directory automatically.
     for path in snapshots:
         verify(path)
+        if (path / "PROVENANCE.sha256").exists():
+            verify_metadata(path)
     for path in snapshots[keep:]:
         shutil.rmtree(path)
     sync_dir(root)
