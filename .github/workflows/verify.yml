@@ -262,6 +262,10 @@ jobs:
       - name: Build unsigned installer for verification
         working-directory: frontend
         run: |
+          cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff -- src-tauri/Cargo.lock
+          throw 'Lockfile inspection run: commit generated differences and restore strict --locked checks'
           rustup update stable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo install tauri-cli --version 2.13.0 --locked
