@@ -117,7 +117,8 @@ fn show_remote(app: &AppHandle, server: &Server) -> Result<(), String> {
     hash.update(server.url.as_bytes());
     hash.update([0]);
     hash.update(server.instance.as_bytes());
-    let profile = format!("server-{:x}", hash.finalize());
+    let digest = hash.finalize();
+    let profile = format!("server-{}", digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>());
     let directory = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join(profile);
     let mut sales_url = url.clone();
     sales_url.set_query(Some("view=sales"));
