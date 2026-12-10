@@ -9,6 +9,8 @@ import uuid
 
 import psycopg2
 
+from extension_policy import validate
+
 CONFIG = "/etc/odoo/odoo.conf"
 CONTROL = Path("/run/saturday-control")
 
@@ -22,6 +24,23 @@ def connect(database):
         dbname=database, host=options["db_host"], port=options["db_port"],
         user=options["db_user"], password=options["db_password"], connect_timeout=5,
     )
+
+
+def catalog():
+    addons = Path('/mnt/extra-addons')
+    entries = {}
+    for directory in sorted(addons.glob('sat_ext_*')):
+        if not directory.is_dir():
+            raise ValueError('Invalid extension directory')
+        data = json.loads((directory / 'saturday-extension.json').read_text())
+        manifest = ast.literal_eval((directory / '__manifest__.py').read_text())
+        if (manifest['version'] != '19.0.' + data['version']
+                or 'saturday_ops' not in manifest['depends']
+                or manifest.get('auto_install', False) is not False
+                or not manifest.get('installable', True)):
+            raise ValueError('Extension manifest mismatch')
+        entries[directory.name] = data
+    return validate(entries, os.environ['SATURDAY_RELEASE_VERSION'])
 
 
 def probe():
@@ -41,6 +60,14 @@ def probe():
         manifest = ast.literal_eval(Path("/mnt/extra-addons/saturday_ops/__manifest__.py").read_text())
         if cursor.fetchone() != ("installed", manifest["version"]):
             raise ValueError("Saturday OS module is not installed")
+        cursor.execute("SELECT name, state, latest_version FROM ir_module_module "
+                       "WHERE left(name, 8) = 'sat_ext_' "
+                       "AND state IN ('installed', 'to install', 'to upgrade', 'to remove')")
+        actual = {name: (state, version) for name, state, version in cursor.fetchall()}
+        expected = {name: ('installed', '19.0.' + info['version'])
+                    for name, info in catalog().items()}
+        if actual != expected:
+            raise ValueError('Installed extension versions differ from reviewed image')
         cursor.execute(
             "SELECT key, value FROM ir_config_parameter WHERE key IN (%s, %s)",
             ("database.uuid", "saturday.install.admin_ready"),
@@ -70,7 +97,9 @@ def ready():
 
 def main():
     mode = sys.argv[1]
-    if mode == "probe":
+    if mode == "catalog":
+        print(json.dumps(catalog()))
+    elif mode == "probe":
         print(probe())
     elif mode == "serve":
         ready()

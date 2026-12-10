@@ -86,6 +86,8 @@ def execute(installation, config_path, action, approval):
         registry.require(approval == fingerprint, "Approval does not identify this signed manifest")
     result = registry.decision(manifest, active, config["channel"], config["policy"], now,
                                config["maintenance_hour_utc"], approved=action == "apply")
+    if active.get("extensions") and result == "apply" and action != "apply":
+        result = "extension-approval-required"
     fields = {"installed": active["version"], "available": manifest["server_version"],
               "desktop": manifest["desktop_version"], "min_desktop": manifest["min_desktop_version"],
               "channel": config["channel"], "policy": config["policy"],

@@ -18,6 +18,7 @@ from uuid import UUID
 from datetime import datetime, timezone
 
 import backup_cycle
+from extension_policy import plan, validate
 
 BUNDLE = Path(__file__).resolve().parent
 CONFIG = "/etc/odoo/odoo.conf"
@@ -85,6 +86,7 @@ def verify_bundle(directory):
             and all(re.fullmatch(r"sha256:[0-9a-f]{64}", release[k]) for k in ("app_id", "postgres_id"))
             and all(IMAGE.fullmatch(release[k]) for k in ("app", "postgres"))
             and release["compose_sha256"] == entries["compose.yaml"], "Invalid release metadata")
+    validate(release.get("extensions", {}), release["version"])
     return release
 
 
@@ -244,17 +246,29 @@ class Installation:
             self.wait_health()
         return snapshot
 
-    def upgrade(self, bundle, migration_required=True):
+    def upgrade(self, bundle, migration_required=True, extension_only=False):
         active = self.private_state()
         self.require_ready()
         release = verify_bundle(bundle)
-        require(tuple(map(int, release["version"].split("."))) >
-                tuple(map(int, active["version"].split("."))), "Upgrade requires a newer approved version")
+        additions, upgrades = plan(active.get("extensions", {}), release.get("extensions", {}), release["version"])
+        old_version = tuple(map(int, active["version"].split(".")))
+        new_version = tuple(map(int, release["version"].split(".")))
+        if extension_only:
+            require(new_version == old_version and release["revision"] == active["revision"]
+                    and (additions or upgrades), "Extension-only update requires unchanged core and newer extension")
+        else:
+            require(new_version > old_version, "Upgrade requires a newer approved version")
+        require(migration_required or not (additions or upgrades),
+                "Extension installation or upgrade requires explicit migration approval")
+        require((bundle / "compose.yaml").read_text() ==
+                self.compose_file.read_text().replace(active["app"], release["app"]),
+                "Unexpected Compose changes require separate maintenance")
         require(release["postgres"] == active["postgres"],
                 "PostgreSQL image changes require a separately rehearsed database upgrade")
         candidate = bundle / "compose.yaml"
         self.compose("config", "--quiet", file=candidate)
         self.compose("pull", "odoo", file=candidate)
+        self.check_catalog(release, candidate)
         major = self.compose("run", "--rm", "-T", "--no-deps", "--entrypoint", "python3",
                              "odoo", "-c", "import odoo.release; print(odoo.release.version_info[0])",
                              capture=True, file=candidate).strip()
@@ -269,7 +283,14 @@ class Installation:
         try:
             self.compose("stop", "odoo")
             if migration_required:
-                self.native("-c", CONFIG, "-d", "saturday", "-u", "saturday_ops",
+                modules = [] if extension_only else ["saturday_ops"]
+                modules += upgrades
+                args = []
+                if modules:
+                    args += ["-u", ",".join(modules)]
+                if additions:
+                    args += ["-i", ",".join(additions)]
+                self.native("-c", CONFIG, "-d", "saturday", *args, "--without-demo=all",
                             "--max-cron-threads=0", "--stop-after-init", "--no-http", file=candidate)
             atomic(self.compose_file, candidate.read_text())
             atomic(self.state / "release.json", json.dumps(release) + "\n")
@@ -312,6 +333,11 @@ class Installation:
         # Do not start the restored service or run cron on a cloned database.
         print("Isolated restore staged; inspect records and attachments through the native shell.")
         print("Maintenance remains active. No public route or automatic cutover was created.")
+
+    def check_catalog(self, release, file=None):
+        actual = json.loads(self.compose("run", "--rm", "-T", "--no-deps", "odoo",
+                                         "catalog", capture=True, file=file))
+        require(actual == release.get("extensions", {}), "Image extension inventory differs from package")
 
     def running_images(self, release):
         for service, key in (("db", "postgres_id"), ("odoo", "app_id")):
@@ -359,11 +385,13 @@ class Installation:
                 return
         self.compose("pull")
         self.compose("up", "-d", "--wait", "db")
+        self.check_catalog(release)
         identity = (self.control / "identity").read_text().strip()
         if fresh:
             require(not identity, "Unexpected identity on fresh installation")
             self.provision_database(bundle)
-            self.native("-c", CONFIG, "-d", "saturday", "-i", "saturday_ops",
+            modules = ",".join(["saturday_ops", *sorted(release.get("extensions", {}))])
+            self.native("-c", CONFIG, "-d", "saturday", "-i", modules,
                         "--without-demo=all", "--max-cron-threads=0", "--stop-after-init", "--no-http")
             admin_file = self.state / "secrets/initial-admin"
             self.native("shell", "-c", CONFIG, "-d", "saturday", "--no-http",
@@ -399,6 +427,8 @@ def main():
     backup.add_argument("offsite_keep", type=int)
     upgrade = commands.add_parser("upgrade")
     upgrade.add_argument("bundle", type=Path)
+    extensions = commands.add_parser("extensions")
+    extensions.add_argument("bundle", type=Path)
     for name in ("restore", "rollback"):
         restore = commands.add_parser(name)
         restore.add_argument("snapshot", type=Path)
@@ -411,8 +441,8 @@ def main():
             installation.backup_config(args.local, args.offsite, args.local_keep, args.offsite_keep)
         elif args.command == "backup":
             installation.backup()
-        elif args.command == "upgrade":
-            installation.upgrade(args.bundle.resolve())
+        elif args.command in ("upgrade", "extensions"):
+            installation.upgrade(args.bundle.resolve(), extension_only=args.command == "extensions")
         elif args.command in ("restore", "rollback"):
             installation.restore(BUNDLE, args.snapshot.resolve())
         else:

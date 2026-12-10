@@ -6,6 +6,8 @@ import re
 import subprocess
 import zipfile
 
+from extension_policy import validate
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 REF = re.compile(r"[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}")
@@ -33,19 +35,35 @@ def build(output, version, revision, app, postgres):
     labels = app_info["Config"]["Labels"]
     if (labels["org.opencontainers.image.version"], labels["org.opencontainers.image.revision"]) != (version, revision):
         raise ValueError("Application image provenance does not match release")
+    extensions = validate(json.loads(labels.get("org.saturday.extensions", "{}")), version)
+    core = labels.get("org.saturday.core.image")
+    if extensions:
+        if not core or not REF.fullmatch(core):
+            raise ValueError("Extension image requires immutable core base")
+        core_info = inspect(core)
+        core_labels = core_info["Config"]["Labels"]
+        if (core_labels["org.opencontainers.image.version"], core_labels["org.opencontainers.image.revision"]) != (version, revision):
+            raise ValueError("Extension core provenance differs")
+        base_layers = core_info["RootFS"]["Layers"]
+        if not base_layers or app_info["RootFS"]["Layers"][:len(base_layers)] != base_layers:
+            raise ValueError("Extension image does not reuse the exact approved core layers")
+    elif core:
+        raise ValueError("Unexpected core base label without extensions")
     compose = (HERE / "compose.template.yaml").read_text().replace("__APP_IMAGE__", app).replace(
         "__POSTGRES_IMAGE__", postgres).encode()
     release = dict(version=version, revision=revision, app=app, postgres=postgres,
                    architecture="linux/amd64", app_id=app_info["Id"], postgres_id=db_info["Id"],
                    compose_sha256=hashlib.sha256(compose).hexdigest())
+    if extensions:
+        release.update(extensions=extensions, core_image=core)
     payloads = {"compose.yaml": compose, "release.json": (json.dumps(release, indent=2) + "\n").encode()}
-    sources = [HERE / "release_registry.py", HERE / "server_updates.py", HERE / "layer_delta.py",
+    sources = [HERE / "extension_policy.py", HERE / "release_registry.py", HERE / "server_updates.py", HERE / "layer_delta.py",
                HERE / "saturday-update.service", HERE / "saturday-update.timer",
                HERE / "self_host.py", HERE / "initial_admin.py", HERE / "provision_db.sh", HERE / "INSTALL.md",
                *[HERE / "guides" / name for name in GUIDES],
                *[ROOT / "deployment" / name for name in ("backup.sh", "restore.sh", "backup_cycle.py")],
                *sorted((ROOT / "deployment/systemd").glob("saturday-backup*")),
-               ROOT / "docs/LICENSING.md"]
+               ROOT / "docs/LICENSING.md", ROOT / "docs/EXTENSIONS.md"]
     for source in sources:
         payloads[source.name] = source.read_bytes()
     payloads["SHA256SUMS"] = "".join(
