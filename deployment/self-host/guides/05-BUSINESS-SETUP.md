@@ -1,0 +1,7 @@
+# 5 — Configure the first business
+
+Complete setup privately using the generated admin account. The master password is for server database management, not an employee login. Use the initial password file only in the restricted terminal; change the password in native Odoo, check the new login and store it in the approved password manager. Do not reuse admin for daily work.
+
+In native Odoo Settings configure the legal company name, address, timezone, LKR where appropriate, chart of accounts, journals, taxes, payment methods and operating policies with the business owner. Define product families, actual variants, units of measure, warehouses, saleable/curing locations, raw materials and approved BOMs. Verify price, discount, dispatch and approval rules. Enter actual supplier/employee and utility accounts only through authorized private channels; confirm wage, overtime and advance rules before use.
+
+Create an individual account for each worker and assign only needed native roles. Test operator stock access, authorized billing/production/receiving and denied accounting/admin actions. Reconcile approved opening balances using native inventory and accounting transactions. Do not import real records into test/CI. Conduct operator acceptance on phone and desktop; test a posted bill, a backup and isolated restoration before live operation. Do not assume the first client's product, tax or payroll rules for other customers.
