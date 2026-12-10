@@ -19,3 +19,12 @@ Record each test's command, environment, result and evidence. Unrun tests are no
 | OPS-01 | Database and filestore backup restored on a new instance; credentials rotated; production HTTPS, role isolation, rollback documented. |
 
 Test data must be synthetic. Keep client identities, actual account IDs and supplier NICs out of the repository and CI logs. Do not weaken tests to meet the deadline.
+
+## Self-hosting release gates — December 10
+| ID | Observable requirement |
+|---|---|
+| OPS-02 | Download checksum-verified versioned deployment package; both image refs are literal verified registry digests. Install on clean disposable Docker Compose and real Dokploy without manual DB/volume/config/digest provisioning. Native addon ready; protected first admin; HTTPS route and no public DB/management exposure. |
+| OPS-03 | Repeat install, restart and recreate containers; same credentials, DB UUID, committed synthetic business records and attachment. Concurrent/interrupted bootstrap and missing/inconsistent secrets fail closed or safely resume; no defaults, regenerated credentials, data overwrite or log/artifact leakage. |
+| OPS-04 | Execute health and backup setup, verified offsite copy/retention/failure reporting, version upgrade with backup and replay, injected failure and rollback/restore into isolated project. Verify matching image/data/filestore, records and attachments; reject tampered backup and unsafe targets; no automatic loss of newer writes. |
+| REL-02 | Distributor follows all nine packaged guides without source familiarity; generic Windows client connects to independent HTTPS workspaces, secure origin and session isolation; physical Windows signed updater and PWA acceptance per REL-01. |
+Record exact candidate SHA, package checksum, actual image digests, infrastructure, commands and results. A missing disposable Dokploy or device test is a blocker, not a pass. #13 implements; #16 independently verifies; #17 reviews; #18 integrates.
