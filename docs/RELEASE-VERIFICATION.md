@@ -35,3 +35,8 @@ Use deployment/README.md for exact deployment commands and isolated recovery pro
 ## Follow-up evidence
 
 PR #55 passed Linux and Windows in run 48344444511 and merged at `60592132f98e1860e410c686a9d5b2164c1cdff3`. PR #56 first run 48346615846 failed in the test RPC adapter after the native return and utility scenarios; explicit void response handling and native readback added. Full factory-day audit and combined main remain pending on this branch.
+
+
+## Dec 10 reusable distribution follow-up
+
+Baseline main e3bcb987056d0bb702b5867772fe5ed6cdb2ef3a, Verify run 48545196627 completed success. No GitHub Releases found at audit. Draft PR #57 replaces a per-customer SAT_APP_URL with bundled local first-launch verification, separate verified-server WebView profiles and a public read-only Odoo identity endpoint; adds a one-time protected installer, Dokploy guide and release bundle files. Candidate CI and physical Windows testing remain required; do not mark REL-01 or OPS-01 complete. Two early packaging PR runs (48548837351, 48549159856) were invalid workflow syntax, corrected in 775933d9b85e8b45a9dca1e007be7dc6514f520f. Owner-controlled release environment secrets and license audit still outstanding.

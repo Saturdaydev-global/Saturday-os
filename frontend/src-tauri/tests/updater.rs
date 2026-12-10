@@ -14,7 +14,10 @@ fn desktop_updater_verifies_version_bound_bytes_and_rejects_tampering() {
     let mut config = original["plugins"]["updater"].clone();
     assert_eq!(config["requireSignedVersion"], true);
     assert_eq!(config["allowDowngrades"], false);
-    assert_eq!(original["app"]["security"]["capabilities"], json!([]));
+    assert_eq!(original["app"]["security"]["capabilities"], json!(["setup"]));
+    let capability: Value = serde_json::from_str(include_str!("../capabilities/setup.json")).unwrap();
+    assert_eq!(capability["windows"], json!(["setup"]));
+    assert!(capability.get("remote").is_none());
     config["pubkey"] = json!(PUBLIC_KEY);
     config["endpoints"] = json!(["https://example.invalid/latest.json"]);
     let mut context = mock_context(noop_assets());
