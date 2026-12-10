@@ -261,7 +261,6 @@ jobs:
         working-directory: frontend
       - name: Build unsigned installer for verification
         working-directory: frontend
-        env:
         run: |
           rustup update stable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
