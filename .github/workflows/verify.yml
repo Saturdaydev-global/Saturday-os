@@ -61,11 +61,6 @@ jobs:
           printf '%s\n' "$ref" | tee postgres-image.txt
           echo "POSTGRES_IMAGE=$ref" >> "$GITHUB_ENV"
           echo "POSTGRES_IMAGE_DIGEST=${ref##*@sha256:}" >> "$GITHUB_ENV"
-      - name: Validate production Compose configuration
-        env:
-          SATURDAY_IMAGE_DIGEST: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-          ODOO_CONFIG_PATH: /tmp/saturday-verify.conf
-        run: docker compose -f deployment/compose.yaml config --quiet
       - name: Build versioned image
         run: |
           version=$(node -p "require('./frontend/package.json').version")
@@ -245,6 +240,19 @@ jobs:
       - name: Clean up test database
         if: always()
         run: docker compose down -v
+  self-host-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.16.0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test generated immutable installation packages on disposable infrastructure
+        run: bash deployment/self-host/ci_package.sh
   windows:
     runs-on: windows-latest
     timeout-minutes: 50
@@ -349,7 +357,7 @@ jobs:
           retention-days: 7
   publish-draft:
     if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
-    needs: [checks, windows, signed-windows]
+    needs: [checks, windows, signed-windows, self-host-package]
     environment: release
     concurrency:
       group: saturday-release-publication
@@ -397,16 +405,13 @@ jobs:
           test -s postgres-image.txt
           grep -Ex '(docker.io/library/)?postgres@sha256:[0-9a-f]{64}' postgres-image.txt
           cp postgres-image.txt release-output/postgres-image.txt
-          cp deployment/compose.yaml release-output/compose.yaml
-          cp deployment/.env.production.example release-output/.env.example
-          cp deployment/odoo.conf.example release-output/odoo.conf.example
-          cp deployment/initialize.sh release-output/initialize.sh
-          cp deployment/backup.sh release-output/backup.sh
-          cp deployment/restore.sh release-output/restore.sh
-          cp deployment/README.md release-output/INSTALL.md
-          cp docs/INSTALL-DOKPLOY.md release-output/INSTALL-DOKPLOY.md
+          server_zip="release-output/saturday-os-$version-server.zip"
+          python3 deployment/self-host/build_bundle.py "$server_zip" --version "$version" \
+            --revision "$GITHUB_SHA" --app "$digest" --postgres "$(cat postgres-image.txt)"
+          # The exact final registry-pinned ZIP must run before the draft is created.
+          bash deployment/self-host/rehearsal.sh "$server_zip"
           cp docs/RELEASE-NOTES-0.1.0.md release-output/RELEASE-NOTES.md
           cp docs/LICENSING.md release-output/LICENSING.md
-          (cd release-output && sha256sum .env.example * > SHA256SUMS)
+          (cd release-output && sha256sum * > SHA256SUMS)
           test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Saturday OS $version" --notes-file docs/RELEASE-NOTES-0.1.0.md release-output/.env.example release-output/*
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Saturday OS $version" --notes-file docs/RELEASE-NOTES-0.1.0.md release-output/*
