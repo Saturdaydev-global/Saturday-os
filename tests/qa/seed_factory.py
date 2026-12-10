@@ -11,6 +11,7 @@ password = os.environ["SAT_QA_PASSWORD"]
 assert len(password) >= 16
 prefix = os.environ.get("SAT_QA_FACTORY_PREFIX", "qa_factory")
 assert prefix in ("qa_factory", "qa_operator")
+full_day = prefix == "qa_factory" and os.environ.get("SAT_QA_FACTORY_FULL_DAY") == "1"
 assert not env["res.users"].search_count([("login", "=", prefix + "_buyer")])
 main_company = env.company
 currency = env.ref("base.LKR")
@@ -36,6 +37,8 @@ for login, groups in (
     ("qa_factory_sales_b", "stock.group_stock_user,sales_team.group_sale_salesman,account.group_account_invoice"),
     ("qa_factory_denied", ""),
 ):
+    if full_day and login in ("qa_factory_sales_a", "qa_factory_sales_b"):
+        groups += ",base.group_partner_manager"
     if prefix == "qa_operator" and login == "qa_factory_sales_a":
         groups += ",base.group_partner_manager"
     if prefix == "qa_operator" and login == "qa_factory_sales_b":
@@ -43,6 +46,14 @@ for login, groups in (
     user = new_test_user(env, login=login.replace("qa_factory", prefix, 1), groups="base.group_user" + ("," + groups if groups else ""),
                          company_id=company.id)
     user.write({"password": password})
+if full_day:
+    for role, groups in (
+        ("hr", "hr.group_hr_manager,hr_attendance.group_hr_attendance_user,account.group_account_manager,account.group_account_readonly"),
+        ("sales_manager", "stock.group_stock_manager,sales_team.group_sale_manager,account.group_account_manager,base.group_partner_manager"),
+    ):
+        user = new_test_user(env, login="qa_factory_" + role, groups="base.group_user," + groups,
+                             company_id=company.id)
+        user.write({"password": password})
 foreign = new_test_user(env(context=dict(env.context, allowed_company_ids=[main_company.id])), login=prefix + "_foreign",
                         groups="base.group_user,stock.group_stock_user", company_id=main_company.id)
 foreign.write({"password": password})
@@ -81,7 +92,7 @@ supplier = env["res.partner"].create({
     "supplier_rank": 1, "property_account_payable_id": payable.id,
 })
 customer = env["res.partner"].create({
-    "name": "QA Factory Customer", "company_id": company.id, "customer_rank": 1,
+    "name": "QA Factory Held Probe" if full_day else "QA Factory Customer", "company_id": company.id, "customer_rank": 1,
     "property_account_receivable_id": receivable.id,
     "property_account_payable_id": payable.id, "property_product_pricelist": pricelist.id,
 })
@@ -110,8 +121,30 @@ if prefix == "qa_operator":
     env["ir.default"].set("res.partner", "property_account_receivable_id", receivable.id, company_id=company.id)
     env["ir.default"].set("res.partner", "property_account_payable_id", payable.id, company_id=company.id)
     env["ir.default"].set("res.partner", "property_product_pricelist", pricelist.id, company_id=company.id)
+extra = {}
+if full_day:
+    contact = env["res.partner"].create({
+        "name": "QA Factory Employee Contact", "company_id": company.id,
+        "property_account_payable_id": payable.id,
+    })
+    employee.work_contact_id = contact
+    utility_supplier = env["res.partner"].create({
+        "name": "QA Factory Utility Supplier", "company_id": company.id,
+        "supplier_rank": 1, "property_account_payable_id": payable.id,
+    })
+    utility_product = env["product.product"].create({
+        "name": "QA Factory Utility Service", "type": "service", "purchase_ok": True,
+        "company_id": company.id, "property_account_expense_id": expense.id,
+        "supplier_taxes_id": [Command.clear()],
+    })
+    env["ir.default"].set("res.partner", "property_account_receivable_id", receivable.id, company_id=company.id)
+    env["ir.default"].set("res.partner", "property_account_payable_id", payable.id, company_id=company.id)
+    env["ir.default"].set("res.partner", "property_product_pricelist", pricelist.id, company_id=company.id)
+    extra = {"contact": contact.id, "utility_supplier": utility_supplier.id,
+             "utility_product": utility_product.id, "purchase_journal": purchase.id}
 env.cr.commit()
 print(json.dumps({
+    **extra,
     "company": company.id, "currency": currency.id, "warehouse": warehouse.id,
     "receipt_type": warehouse.in_type_id.id, "supplier": supplier.id, "customer": customer.id,
     "employee": employee.id, "raw": raw.id, "raw_uom": raw.uom_id.id,

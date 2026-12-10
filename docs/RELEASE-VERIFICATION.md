@@ -30,3 +30,8 @@ Environment: Ubuntu 24.04 GitHub Actions, native Odoo 19 / PostgreSQL 16 in disp
 ## Launch checklist (blocked)
 
 Use deployment/README.md for exact deployment commands and isolated recovery procedures. Verify corrective branch Linux/Windows and review diff, merge only green current head, re-run combined main, inspect screenshots and finish full factory-day test/review. Record exact SHA, immutable image digest and versioned artifact checksums. Confirm private product catalogue, units, BOM/quality, opening balances, LKR tax/journals, roles, utility IDs and wage/advance/cheque policies. Configure protected release environment, HTTPS origin, secrets, restricted DB, offsite backup/retention/alerts and isolated restore; rehearse exact version upgrade/rollback. Obtain owner design approval, real nontechnical operator UAT, staff training on stock search vs reservation, production hold/release, receipts, invoice/payment/dispatch, returns, salary and utility workflows; test actual phone/PWA, Windows install/signed update and printers. Approve launch explicitly before any production distribution or deployment. No production release in this session.
+
+
+## Follow-up evidence
+
+PR #55 passed Linux and Windows in run 48344444511 and merged at `60592132f98e1860e410c686a9d5b2164c1cdff3`. PR #56 first run 48346615846 failed in the test RPC adapter after the native return and utility scenarios; explicit void response handling and native readback added. Full factory-day audit and combined main remain pending on this branch.

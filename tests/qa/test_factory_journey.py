@@ -3,7 +3,8 @@ import json
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from http.cookiejar import CookieJar
 from pathlib import Path
 from threading import Barrier
@@ -32,7 +33,7 @@ class FactorySession(Session):
         self.uid = data["result"]["uid"]
         assert self.uid != 1
 
-    def rpc(self, model, method, args, context, **kwargs):
+    def rpc(self, model, method, args, context, expect_void=False, **kwargs):
         status, result = self.request("/web/dataset/call_kw", {
             "jsonrpc": "2.0", "method": "call", "id": 2,
             "params": {"model": model, "method": method, "args": args,
@@ -41,6 +42,10 @@ class FactorySession(Session):
         assert status == 200 and result is not None
         if "error" in result:
             raise RpcFailure(result["error"].get("data", {}).get("name", "unknown"))
+        if expect_void:
+            assert result.get("jsonrpc") == "2.0" and result.get("id") == 2, result
+            assert result.get("result") is None or result["result"] is False, result
+            return None
         return result["result"]
 
 
@@ -97,12 +102,19 @@ class FactoryJourney(unittest.TestCase):
         with self.assertRaisesRegex(RpcFailure, "AccessError"):
             rpc("purchase.order", "create", [{"partner_id": f["supplier"]}], client=denied)
 
+        full_day = os.environ.get("SAT_QA_FACTORY_FULL_DAY") == "1"
+        business_day = datetime.now(ZoneInfo("Asia/Colombo")).date().isoformat() if full_day else "2026-12-07"
+        if full_day:
+            from full_factory_day import FactoryDay
+            day = FactoryDay(self, f, business_day, session, sales, rpc)
+            day.arrival()
+
         order = rpc("purchase.order", "create", [{
             "partner_id": f["supplier"], "company_id": f["company"],
             "currency_id": f["currency"], "picking_type_id": f["receipt_type"],
             "order_line": [[0, 0, {
                 "product_id": f["raw"], "product_qty": 2000, "product_uom_id": f["raw_uom"],
-                "price_unit": 2, "date_planned": "2026-12-07 00:00:00", "tax_ids": [[5, 0, 0]],
+                "price_unit": 2, "date_planned": business_day + " 00:00:00", "tax_ids": [[5, 0, 0]],
             }]],
         }])
         rpc("purchase.order", "button_confirm", [[order]])
@@ -134,7 +146,7 @@ class FactoryJourney(unittest.TestCase):
         self.assertEqual(read("purchase.order.line", line, ["qty_received"])["qty_received"], 2000)
         rpc("purchase.order", "action_create_invoice", [[order]])
         bill, = read("purchase.order", order, ["invoice_ids"])["invoice_ids"]
-        rpc("account.move", "write", [[bill], {"invoice_date": "2026-12-07", "ref": "QA-FACTORY-BILL"}])
+        rpc("account.move", "write", [[bill], {"invoice_date": business_day, "ref": "QA-FACTORY-BILL"}])
         rpc("account.move", "action_post", [[bill]])
         self.assertEqual(read("account.move", bill, ["amount_residual"])["amount_residual"], 4000)
         with self.assertRaisesRegex(RpcFailure, "UserError"):
@@ -144,7 +156,7 @@ class FactoryJourney(unittest.TestCase):
             context = dict(ctx, active_model="account.move", active_ids=[bill])
             wizard = rpc("account.payment.register", "create", [{
                 "journal_id": f["journal"], "payment_method_line_id": f["outbound"],
-                "amount": amount, "currency_id": f["currency"], "payment_date": "2026-12-07",
+                "amount": amount, "currency_id": f["currency"], "payment_date": business_day,
                 "communication": reference, "payment_difference_handling": "open",
                 "sat_vendor_intent_ref": reference,
             }], client=client, context=context)
@@ -177,7 +189,7 @@ class FactoryJourney(unittest.TestCase):
             })
 
         entry = {
-            "requestKey": str(uuid4()), "date": str(date.today()), "productId": f["finished"],
+            "requestKey": str(uuid4()), "date": business_day if full_day else str(date.today()), "productId": f["finished"],
             "companyId": f["company"], "userId": worker.uid, "warehouseId": f["warehouse"],
             "employeeId": f["employee"], "produced": 1000, "rejected": 25, "damaged": 0,
             "materials": {str(f["bom_line"]): 1010},
@@ -280,6 +292,10 @@ class FactoryJourney(unittest.TestCase):
                 browser.close()
 
         intents = [intent(975), intent(975)]
+        if full_day:
+            # Customer creation and last-stock reservation are one real transaction.
+            for payload in intents:
+                payload.update(customerId=None, customerName="QA Factory Customer")
         results = race(lambda client, payload: client.post("generate", payload),
                        [(a, intents[0]), (b, intents[1])])
         self.assertEqual(sorted(status for status, _ in results), [200, 409], results)
@@ -342,6 +358,8 @@ class FactoryJourney(unittest.TestCase):
         self.assertEqual(status, 200, materials)
         raw_row = next(row for row in materials["rows"] if row["id"] == f["raw"])
         self.assertEqual((raw_row["onHand"], raw_row["available"]), (290, 290))
+        if full_day:
+            day.finish(bill["id"], batch["id"], a, stock, worker)
         print("Committed factory journey passed")
 
 
