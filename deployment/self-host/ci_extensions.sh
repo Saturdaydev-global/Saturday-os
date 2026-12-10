@@ -6,6 +6,13 @@ core_project="sat-ext-core-$$"
 ext_project="sat-ext-installed-$$"
 export SAT_QA_DISPOSABLE=1 SAT_QA_PASSWORD="ci-only-extension-test-password"
 cleanup() {
+    result=$?
+    if [[ "$result" != 0 && -f "$work/ext-state/compose.yaml" ]]; then
+        SAT_STATE_DIR="$work/ext-state" SAT_PROJECT_NAME="$ext_project" docker compose -p "$ext_project" -f "$work/ext-state/compose.yaml" logs --no-color --tail 100 odoo || true
+        for id in $(docker ps -aq --filter "label=com.docker.compose.project=$ext_project" --filter "label=com.docker.compose.service=odoo"); do
+            docker inspect --format '{{json .State}}' "$id" || true
+        done
+    fi
     for name in "$core_project" "$ext_project"; do
         ids=$(docker ps -aq --filter "label=com.docker.compose.project=$name")
         if [[ -n "$ids" ]]; then docker rm -f $ids >/dev/null || true; fi
