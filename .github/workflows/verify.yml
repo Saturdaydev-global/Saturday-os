@@ -6,7 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: Create a signed draft release from reviewed main
+        description: Create a server-only draft release from reviewed main
+        type: boolean
+        default: false
+      desktop_release:
+        description: Create a separately signed Windows draft release from reviewed main
         type: boolean
         default: false
 permissions:
@@ -50,6 +54,8 @@ jobs:
         run: bash deployment/test_restore_manifest.sh
       - name: Check distributable release package
         run: python -m unittest deployment.test_release_package -v
+      - name: Verify signed server release discovery and policy
+        run: python deployment/self-host/test_release_registry.py -v
       - name: Test backup copying and retention
         run: python -m unittest deployment.test_backup_cycle -v
       - name: Resolve the exact PostgreSQL image
@@ -303,7 +309,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   signed-windows:
-    if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && inputs.desktop_release && github.ref == 'refs/heads/main'
     needs: [checks, windows]
     environment: release
     runs-on: windows-latest
@@ -357,7 +363,7 @@ jobs:
           retention-days: 7
   publish-draft:
     if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
-    needs: [checks, windows, signed-windows, self-host-package]
+    needs: [checks, windows, self-host-package]
     environment: release
     concurrency:
       group: saturday-release-publication
@@ -371,10 +377,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: verified-image
-      - uses: actions/download-artifact@v4
-        with:
-          name: signed-windows
-          path: release-output
       - name: Push verified image and create draft GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -401,6 +403,7 @@ jobs:
           docker push "$image:$version"
           digest=$(docker image inspect "$image:$version" --format '{{index .RepoDigests 0}}')
           test -n "$digest"
+          mkdir -p release-output
           printf '%s\n' "$digest" > release-output/image-digest.txt
           test -s postgres-image.txt
           grep -Ex '(docker.io/library/)?postgres@sha256:[0-9a-f]{64}' postgres-image.txt
@@ -415,3 +418,37 @@ jobs:
           (cd release-output && sha256sum * > SHA256SUMS)
           test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Saturday OS $version" --notes-file docs/RELEASE-NOTES-0.1.0.md release-output/*
+
+  publish-desktop-draft:
+    if: github.event_name == 'workflow_dispatch' && inputs.desktop_release && github.ref == 'refs/heads/main'
+    needs: [signed-windows]
+    environment: release
+    concurrency:
+      group: saturday-desktop-release-publication
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-windows
+          path: desktop-output
+      - name: Create independent desktop draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          version=$(python3 -c 'import json; print(json.load(open("frontend/src-tauri/tauri.conf.json"))["version"])')
+          tag="desktop-v$version"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh release view "$tag" >/dev/null 2>&1 || git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "Desktop version already exists; bump the independently reviewed desktop version."
+            exit 1
+          fi
+          test -s desktop-output/latest.json
+          (cd desktop-output && sha256sum * > SHA256SUMS)
+          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Saturday OS Windows $version" --notes "Signed desktop release candidate. Publish only after compatible server and physical-device verification." desktop-output/*

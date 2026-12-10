@@ -72,7 +72,7 @@ async fn inspect_server(address: &str) -> Result<Server, String> {
     let identity: Value = response.json().await.map_err(|_| "Invalid server identity response.")?;
     if identity.get("product").and_then(Value::as_str) != Some("saturday-os")
         || identity.get("protocol").and_then(Value::as_u64) != Some(1) {
-        return Err("This server is not compatible with Saturday OS 0.1.x.".into());
+        return Err("This server does not support Saturday OS desktop protocol 1.".into());
     }
     let instance = identity.get("instance").and_then(Value::as_str)
         .ok_or("Server instance identity missing.")?.to_string();
@@ -150,7 +150,7 @@ fn show_remote(app: &AppHandle, server: &Server) -> Result<(), String> {
                     if UPDATING.swap(true, Ordering::SeqCst) { return; }
                     let app = window.app_handle().clone();
                     tauri::async_runtime::spawn(async move {
-                        if let Err(error) = check_update(app.clone()).await {
+                        if let Err(error) = check_update(app.clone(), false).await {
                             eprintln!("Update check failed: {error}");
                             app.dialog().message("Update unavailable. Try again later or contact your administrator.")
                                 .title("Saturday OS").show(|_| {});
@@ -193,20 +193,25 @@ async fn desktop_connect(window: WebviewWindow, address: String) -> Result<Value
     result
 }
 
-async fn check_update(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+async fn check_update(app: AppHandle, automatic: bool) -> Result<(), Box<dyn std::error::Error>> {
     match app.updater()?.check().await? {
         Some(update) => {
+            if update.download_url.scheme() != "https" {
+                return Err("Desktop release requires HTTPS".into());
+            }
+            // The pinned updater verifies the signed package before returning its bytes.
+            let bytes = update.download(|_, _| {}, || {}).await?;
             let install = app.dialog()
                 .message(format!("Install version {} and restart? Save any unfinished work first.", update.version))
                 .title("Saturday OS update")
                 .buttons(MessageDialogButtons::YesNo)
                 .blocking_show();
             if install {
-                update.download_and_install(|_, _| {}, || {}).await?;
-                app.restart();
+                update.install(bytes)?;
             }
         }
-        None => app.dialog().message("No update available.").title("Saturday OS").show(|_| {}),
+        None if !automatic => app.dialog().message("No update available.").title("Saturday OS").show(|_| {}),
+        None => {},
     }
     Ok(())
 }
@@ -238,6 +243,15 @@ fn main() {
                     // On offline, TLS or identity failure, local setup remains visible.
                 });
             } else { let _ = setup.show(); }
+            let updater_app = app.handle().clone();
+            if !UPDATING.swap(true, Ordering::SeqCst) {
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = check_update(updater_app, true).await {
+                        eprintln!("Automatic update check unavailable: {error}");
+                    }
+                    UPDATING.store(false, Ordering::SeqCst);
+                });
+            }
             Ok(())
         })
         .run(tauri::generate_context!())

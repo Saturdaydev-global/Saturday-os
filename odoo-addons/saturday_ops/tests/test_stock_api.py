@@ -95,3 +95,18 @@ class TestStockApi(HttpCase):
         self.authenticate(self.other_user.login, self.other_user.login)
         self.assertEqual(self.url_open('/sat/api/dashboard').status_code, 403)
         self.assertEqual(self.url_open('/sat/?view=dashboard').status_code, 403)
+
+    def test_updates_administrator_only(self):
+        administrator = new_test_user(self.env, login='sat_updates_admin',
+                                      groups='base.group_system', company_id=self.company.id)
+        self.authenticate(self.stock_user.login, self.stock_user.login)
+        self.assertFalse(self.url_open('/sat/api/navigation').json()['updates'])
+        self.assertEqual(self.url_open('/sat/api/updates').status_code, 403)
+        self.assertEqual(self.url_open('/sat/?view=updates').status_code, 403)
+        self.authenticate(administrator.login, administrator.login)
+        self.assertTrue(self.url_open('/sat/api/navigation').json()['updates'])
+        response = self.url_open('/sat/api/updates')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('no-store', response.headers['Cache-Control'])
+        self.assertIn('installed', response.json())
+        self.assertEqual(self.url_open('/sat/?view=updates').status_code, 200)

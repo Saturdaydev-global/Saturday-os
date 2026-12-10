@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 from uuid import UUID
+from datetime import datetime, timezone
 
 import backup_cycle
 
@@ -231,6 +232,7 @@ class Installation:
             os.environ.clear()
             os.environ.update(environment)
             snapshot = backup_cycle.main(keep_stopped=keep_stopped)
+            atomic(self.control / "backup-status.json", json.dumps({"completed_at": datetime.now(timezone.utc).isoformat()}) + "\n", 0o444)
         except BaseException:
             if keep_stopped:
                 self.compose("stop", "odoo")
@@ -242,7 +244,7 @@ class Installation:
             self.wait_health()
         return snapshot
 
-    def upgrade(self, bundle):
+    def upgrade(self, bundle, migration_required=True):
         active = self.private_state()
         self.require_ready()
         release = verify_bundle(bundle)
@@ -252,13 +254,23 @@ class Installation:
                 "PostgreSQL image changes require a separately rehearsed database upgrade")
         candidate = bundle / "compose.yaml"
         self.compose("config", "--quiet", file=candidate)
-        self.compose("pull", file=candidate)
+        self.compose("pull", "odoo", file=candidate)
+        major = self.compose("run", "--rm", "-T", "--no-deps", "--entrypoint", "python3",
+                             "odoo", "-c", "import odoo.release; print(odoo.release.version_info[0])",
+                             capture=True, file=candidate).strip()
+        require(major == "19", "Automatic Odoo major version changes are not supported")
+        if not migration_required:
+            candidate_identity = self.compose("run", "--rm", "-T", "--no-deps", "odoo", "probe",
+                                              capture=True, file=candidate).strip()
+            require(candidate_identity == (self.control / "identity").read_text().strip(),
+                    "Candidate needs an explicit migration")
         snapshot = self.backup(keep_stopped=True)
         atomic(self.control / "maintenance", "Upgrade in progress\n", 0o444)
         try:
             self.compose("stop", "odoo")
-            self.native("-c", CONFIG, "-d", "saturday", "-u", "saturday_ops",
-                        "--max-cron-threads=0", "--stop-after-init", "--no-http", file=candidate)
+            if migration_required:
+                self.native("-c", CONFIG, "-d", "saturday", "-u", "saturday_ops",
+                            "--max-cron-threads=0", "--stop-after-init", "--no-http", file=candidate)
             atomic(self.compose_file, candidate.read_text())
             atomic(self.state / "release.json", json.dumps(release) + "\n")
             require(self.probe() == (self.control / "identity").read_text().strip(),
@@ -273,6 +285,7 @@ class Installation:
             self.compose("stop", "odoo")
             raise
         print("Upgrade verified; retain pre-upgrade snapshot:", snapshot)
+        return snapshot
 
     def restore(self, bundle, snapshot):
         release = verify_bundle(bundle)

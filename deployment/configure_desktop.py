@@ -12,7 +12,7 @@ def configure():
     key = os.environ["TAURI_UPDATER_PUBLIC_KEY"].strip()
     if not key or not os.environ.get("TAURI_SIGNING_PRIVATE_KEY"):
         raise SystemExit("Updater public and private signing keys required")
-    version = json.loads(Path("package.json").read_text())["version"]
+    version = json.loads(Path("src-tauri/tauri.conf.json").read_text())["version"]
     config = {"version": version, "bundle": {"createUpdaterArtifacts": True},
               "plugins": {"updater": {"pubkey": key, "endpoints": [base.rstrip("/") + "/latest.json"],
                                       "requireSignedVersion": True, "allowDowngrades": False,

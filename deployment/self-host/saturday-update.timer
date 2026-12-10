@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly Saturday OS approved release check
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=saturday-update.service
+
+[Install]
+WantedBy=timers.target

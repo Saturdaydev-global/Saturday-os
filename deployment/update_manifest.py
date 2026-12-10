@@ -4,7 +4,7 @@ from pathlib import Path
 from shutil import copyfile
 from urllib.parse import quote
 
-version = json.loads(Path("package.json").read_text())["version"]
+version = json.loads(Path("src-tauri/tauri.conf.json").read_text())["version"]
 installers = list(Path("src-tauri/target/release/bundle/nsis").glob("*.exe"))
 if len(installers) != 1:
     raise SystemExit("Expected one signed NSIS installer")
