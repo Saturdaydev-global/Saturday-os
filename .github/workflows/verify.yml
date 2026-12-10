@@ -48,6 +48,8 @@ jobs:
       - run: python -m compileall -q odoo-addons deployment
       - name: Test restore manifest guard
         run: bash deployment/test_restore_manifest.sh
+      - name: Check distributable release package
+        run: python -m unittest deployment.test_release_package -v
       - name: Test backup copying and retention
         run: python -m unittest deployment.test_backup_cycle -v
       - name: Resolve the exact PostgreSQL image
@@ -260,7 +262,6 @@ jobs:
       - name: Build unsigned installer for verification
         working-directory: frontend
         env:
-          SAT_APP_URL: https://example.invalid/sat/
         run: |
           rustup update stable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -321,7 +322,6 @@ jobs:
       - name: Configure and build signed Windows installer
         working-directory: frontend
         env:
-          SAT_APP_URL: ${{ vars.SAT_APP_URL }}
           SAT_UPDATE_BASE_URL: ${{ vars.SAT_UPDATE_BASE_URL }}
           TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -394,6 +394,16 @@ jobs:
           test -s postgres-image.txt
           grep -Ex '(docker.io/library/)?postgres@sha256:[0-9a-f]{64}' postgres-image.txt
           cp postgres-image.txt release-output/postgres-image.txt
+          cp deployment/compose.yaml release-output/compose.yaml
+          cp deployment/.env.production.example release-output/.env.example
+          cp deployment/odoo.conf.example release-output/odoo.conf.example
+          cp deployment/initialize.sh release-output/initialize.sh
+          cp deployment/backup.sh release-output/backup.sh
+          cp deployment/restore.sh release-output/restore.sh
+          cp deployment/README.md release-output/INSTALL.md
+          cp docs/INSTALL-DOKPLOY.md release-output/INSTALL-DOKPLOY.md
+          cp docs/RELEASE-NOTES-0.1.0.md release-output/RELEASE-NOTES.md
+          cp docs/LICENSING.md release-output/LICENSING.md
           (cd release-output && sha256sum * > SHA256SUMS)
           test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Saturday OS $version" --notes "Verified commit: $GITHUB_SHA. Review acceptance, installer and digest before publishing or deploying." release-output/*
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Saturday OS $version" --notes-file docs/RELEASE-NOTES-0.1.0.md release-output/*
