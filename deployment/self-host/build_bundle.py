@@ -40,6 +40,7 @@ def build(output, version, revision, app, postgres):
                    compose_sha256=hashlib.sha256(compose).hexdigest())
     payloads = {"compose.yaml": compose, "release.json": (json.dumps(release, indent=2) + "\n").encode()}
     sources = [HERE / "release_registry.py", HERE / "server_updates.py", HERE / "layer_delta.py",
+               HERE / "saturday-update.service", HERE / "saturday-update.timer",
                HERE / "self_host.py", HERE / "initial_admin.py", HERE / "provision_db.sh", HERE / "INSTALL.md",
                *[HERE / "guides" / name for name in GUIDES],
                *[ROOT / "deployment" / name for name in ("backup.sh", "restore.sh", "backup_cycle.py")],

@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -26,7 +27,7 @@ def trusted_file(path):
 
 def unpack(data, checksum, directory):
     registry.require(hashlib.sha256(data).hexdigest() == checksum, "Package checksum mismatch")
-    with zipfile.ZipFile(__import__("io").BytesIO(data)) as archive:
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
         names = [entry.filename for entry in entries]
         registry.require(len(names) == len(set(names)) and len(names) <= 100
@@ -43,8 +44,10 @@ def unpack(data, checksum, directory):
 
 
 def record(state, status, **fields):
+    status_file = state / "update-status.json"
+    previous = json.loads(status_file.read_text()) if status_file.exists() else {}
     value = {"time": datetime.now(timezone.utc).isoformat(), "status": status, **fields}
-    atomic(state / "update-status.json", json.dumps(value) + "\n")
+    atomic(status_file, json.dumps({**previous, **value}) + "\n")
     with (state / "update-history.jsonl").open("a", encoding="utf-8") as history:
         history.write(json.dumps(value) + "\n")
         history.flush()
@@ -89,8 +92,9 @@ def execute(installation, config_path, action, approval):
                          (manifest["server_version"], manifest["image"], manifest["postgres_image"]),
                          "Package metadata differs from approved release")
         record(state, "updating", **fields)
-        installation.upgrade(candidate, migration_required=manifest["migration_required"])
-    record(state, "installed", **{**fields, "installed": manifest["server_version"]})
+        snapshot = installation.upgrade(candidate, migration_required=manifest["migration_required"])
+    record(state, "installed", **{**fields, "installed": manifest["server_version"],
+                                  "last_successful_backup": str(snapshot)})
 
 
 def main():

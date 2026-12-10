@@ -279,6 +279,7 @@ class Installation:
             self.compose("stop", "odoo")
             raise
         print("Upgrade verified; retain pre-upgrade snapshot:", snapshot)
+        return snapshot
 
     def restore(self, bundle, snapshot):
         release = verify_bundle(bundle)

@@ -131,7 +131,8 @@ reject python3 "$work/package/self_host.py" --state "$work/tampered-state" \
 
 if [[ -n "$next_archive" ]]; then
     unzip -q "$next_archive" -d "$work/next"
-    cli upgrade "$work/next"
+    python3 "$root/deployment/self-host/test_update_transport.py" \
+        "$work/package/server_updates.py" "$state" "$project" "$next_archive"
     cli_next() { python3 "$work/next/self_host.py" --state "$state" --project "$project" "$@"; }
     cli_next health
     cli_next install
@@ -141,7 +142,8 @@ if [[ -n "$next_archive" ]]; then
     compose run --rm -T --no-deps --entrypoint odoo odoo shell -c /etc/odoo/odoo.conf -d saturday --no-http --max-cron-threads=0 < "$root/deployment/restore_check.py"
     if [[ -n "$bad_archive" ]]; then
         unzip -q "$bad_archive" -d "$work/bad"
-        reject cli_next upgrade "$work/bad"
+        python3 "$root/deployment/self-host/test_update_transport.py" \
+            "$work/next/server_updates.py" "$state" "$project" "$bad_archive" --fail-migration
         test -s "$state/control/maintenance"
         compose run --rm -T --no-deps --entrypoint odoo odoo shell -c /etc/odoo/odoo.conf -d saturday --no-http --max-cron-threads=0 <<'PY'
 assert env["ir.config_parameter"].get_param("saturday.ci.failed_upgrade") == "committed"

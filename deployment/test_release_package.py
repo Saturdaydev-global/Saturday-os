@@ -42,7 +42,9 @@ class ReleasePackage(unittest.TestCase):
                 self.assertTrue(set(builder.GUIDES) <= names)
                 self.assertTrue({"self_host.py", "initial_admin.py", "provision_db.sh", "backup.sh",
                                  "restore.sh", "backup_cycle.py", "saturday-backup.timer",
-                                 "saturday-backup.service", "saturday-backup-alert.service"} <= names)
+                                 "saturday-backup.service", "saturday-backup-alert.service",
+                                 "release_registry.py", "server_updates.py", "layer_delta.py",
+                                 "saturday-update.service", "saturday-update.timer"} <= names)
                 compose = archive.read("compose.yaml").decode()
                 self.assertIn(app, compose)
                 self.assertIn(postgres, compose)
