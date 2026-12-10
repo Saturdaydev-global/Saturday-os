@@ -13,13 +13,20 @@ const destinations=[
   {key:'updates',href:'/sat/?view=updates',name:'Updates'},
 ] as const;
 type Destination=typeof destinations[number]['key'];
-type Capabilities=Record<Destination,boolean>;
-
-function isCapabilities(value:unknown):value is Capabilities {
-  return typeof value==='object'&&value!==null&&destinations.every(d=>typeof (value as Record<string,unknown>)[d.key]==='boolean');
+type ExtensionLink={key:string;name:string;href:string};
+type Capabilities=Record<Destination,boolean>&{extensions?:ExtensionLink[]};
+function isExtensionLink(value:unknown):value is ExtensionLink{
+  if(typeof value!=='object'||value===null)return false;
+  const entry=value as Record<string,unknown>;
+  return typeof entry.key==='string'&&/^[a-z][a-z0-9-]{0,62}$/.test(entry.key)&&typeof entry.name==='string'&&entry.name.length>0&&entry.name.length<=80&&entry.href==='/sat/extensions/'+entry.key;
 }
 
-export function OperationsNav({active}:{active:Destination}){
+function isCapabilities(value:unknown):value is Capabilities {
+  return typeof value==='object'&&value!==null&&destinations.every(d=>typeof (value as Record<string,unknown>)[d.key]==='boolean')&&
+    ((value as Capabilities).extensions===undefined||Array.isArray((value as Capabilities).extensions)&&(value as Capabilities).extensions!.every(isExtensionLink));
+}
+
+export function OperationsNav({active}:{active:Destination|`extension:${string}`}){
   const [capabilities,setCapabilities]=useState<Capabilities>();
   const [expanded,setExpanded]=useState(false);
   useEffect(()=>{
@@ -45,6 +52,7 @@ export function OperationsNav({active}:{active:Destination}){
     <nav id="operations-nav" className={'app-nav operations-nav'+(expanded?' expanded':'')} aria-label="Main navigation">
       {destinations.filter(d=>capabilities?.[d.key]||(!capabilities&&d.key===active)).map(d=>
         <a key={d.key} href={d.href} className={'nav'+(active===d.key?' active':'')+(d.key==='stock'&&capabilities?.stock?' stock-nav-link':'')} aria-current={active===d.key?'page':undefined}>{d.name}</a>)}
+      {capabilities?.extensions?.map(entry=><a className={active==='extension:'+entry.key?'nav active':'nav'} key={entry.key} href={entry.href} aria-current={active==='extension:'+entry.key?'page':undefined}>{entry.name}</a>)}
       {capabilities&&<a className="nav" href="/odoo">Management ↗</a>}
     </nav>
   </>

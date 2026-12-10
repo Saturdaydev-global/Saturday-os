@@ -6,3 +6,4 @@ from . import employee_wages
 from . import employee_adjustments
 from . import attendance_corrections
 from . import salary_intent
+from . import extension_navigation
