@@ -83,8 +83,21 @@ done
 mkdir -m 700 "$work/local" "$work/offsite"
 sudo mount -t tmpfs -o "size=1g,mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$work/offsite"
 ext_cli backup-config "$work/local" "$work/offsite" 4 4
+mount_name() {
+    local id
+    id=$(ext_compose ps -q "$1")
+    docker inspect --format '{{range .Mounts}}{{if eq .Destination "'"$2"'"}}{{.Name}}{{end}}{{end}}' "$id"
+}
+old_addons=$(mount_name odoo /mnt/extra-addons)
+old_files=$(mount_name odoo /var/lib/odoo)
+old_db=$(mount_name db /var/lib/postgresql/data)
+test -n "$old_addons" && test -n "$old_files" && test -n "$old_db"
 ext_cli extensions "$work/reference-v1"
 ext_cli health
+test "$(mount_name odoo /mnt/extra-addons)" != "$old_addons"
+test "$(mount_name odoo /var/lib/odoo)" = "$old_files"
+test "$(mount_name db /var/lib/postgresql/data)" = "$old_db"
+echo "Replaced stale anonymous addon volume, retained named business volumes"
 ext_compose run --rm -T --no-deps -e SAT_QA_DISPOSABLE -e SAT_QA_PASSWORD \
     --entrypoint odoo odoo shell -c /etc/odoo/odoo.conf -d saturday --no-http --max-cron-threads=0 <<'PY'
 import os
@@ -108,8 +121,12 @@ origin() {
     docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$id"
 }
 python3 deployment/self-host/test_extension_browser.py "$(origin core)" "$(origin ext)" active
+old_addons=$(mount_name odoo /mnt/extra-addons)
 ext_cli extensions "$work/reference-v2"
 ext_cli health
+test "$(mount_name odoo /mnt/extra-addons)" != "$old_addons"
+test "$(mount_name odoo /var/lib/odoo)" = "$old_files"
+test "$(mount_name db /var/lib/postgresql/data)" = "$old_db"
 reject ext_cli extensions "$work/reference-v1"
 reject ext_cli extensions "$work/core"
 reject ext_cli extensions "$work/reference-v2"

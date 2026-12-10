@@ -135,6 +135,14 @@ if [[ -n "$next_archive" ]]; then
         "$work/package/server_updates.py" "$state" "$project" "$next_archive"
     cli_next() { python3 "$work/next/self_host.py" --state "$state" --project "$project" "$@"; }
     cli_next health
+    # Test the real serving container, NOT an ephemeral run with fresh addon files.
+    compose exec -T odoo python3 - <<'PY'
+from pathlib import Path
+root = Path("/mnt/extra-addons/saturday_ops")
+assert "Synthetic incremental addon change" in (root / "controllers/operations.py").read_text()
+assert any("Stock lookup" in file.read_text() for file in (root / "static/app").rglob("*.js"))
+print("Updated backend and frontend files visible inside actual running service")
+PY
     cli_next install
     reject cli_next upgrade "$work/next"
     cmp "$work/original-identity" "$state/control/identity"

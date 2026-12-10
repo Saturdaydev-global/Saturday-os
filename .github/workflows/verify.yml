@@ -56,6 +56,8 @@ jobs:
         run: python -m unittest deployment.test_release_package -v
       - name: Verify signed server release discovery and policy
         run: python deployment/self-host/test_release_registry.py -v
+      - name: Verify restricted Dokploy deployment contract
+        run: python deployment/self-host/test_dokploy_deploy.py -v
       - name: Verify extension compatibility policy
         run: python deployment/self-host/test_extension_policy.py -v
       - name: Test backup copying and retention

@@ -248,7 +248,7 @@ class Installation:
             self.wait_health()
         return snapshot
 
-    def upgrade(self, bundle, migration_required=True, extension_only=False):
+    def upgrade(self, bundle, migration_required=True, extension_only=False, deployment=None):
         active = self.private_state()
         self.require_ready()
         release = verify_bundle(bundle)
@@ -281,6 +281,8 @@ class Installation:
                                               capture=True, file=candidate).strip()
             require(candidate_identity == (self.control / "identity").read_text().strip(),
                     "Candidate needs an explicit migration")
+        if deployment is not None:
+            deployment.preflight(self.compose_file.read_text(), (self.control / "identity").read_text().strip())
         snapshot = self.backup(keep_stopped=True)
         atomic(self.control / "maintenance", "Upgrade in progress\n", 0o444)
         try:
@@ -295,17 +297,28 @@ class Installation:
                     args += ["-i", ",".join(additions)]
                 self.native("-c", CONFIG, "-d", "saturday", *args, "--without-demo=all",
                             "--max-cron-threads=0", "--stop-after-init", "--no-http", file=candidate)
+            # The upstream Odoo image declares /mnt/extra-addons as an anonymous
+            # volume. Compose recreation can carry the old code into a new image.
+            # Remove ONLY the stopped application container, without -v.
+            # The named database and filestore volumes and old anonymous volume
+            # remain intact; the next container gets fresh image addon files.
+            self.compose("rm", "-f", "odoo")
             atomic(self.compose_file, candidate.read_text())
             atomic(self.state / "release.json", json.dumps(release) + "\n")
             require(self.probe() == (self.control / "identity").read_text().strip(),
                     "Migration changed database identity")
             atomic(self.control / "release", release["version"] + "\n" + release["revision"] + "\n", 0o444)
+            if deployment is not None:
+                deployment.stage(candidate.read_text())
             (self.control / "maintenance").unlink()
             sync_dir(self.control)
             require(self.compose("run", "--rm", "-T", "--no-deps", "odoo", "ready",
                                  capture=True).strip() == (self.control / "identity").read_text().strip(),
                     "Candidate readiness mismatch before service startup")
-            self.compose("up", "-d", "--wait", "odoo")
+            if deployment is None:
+                self.compose("up", "-d", "--wait", "odoo")
+            else:
+                deployment.deploy(candidate.read_text(), (self.control / "identity").read_text().strip())
             self.health()
         except BaseException:
             atomic(self.control / "maintenance", "Upgrade failed; isolated recovery required\n", 0o444)

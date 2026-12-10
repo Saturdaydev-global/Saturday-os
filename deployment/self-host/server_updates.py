@@ -14,7 +14,8 @@ import tempfile
 import zipfile
 
 import release_registry as registry
-from self_host import Installation, atomic, project_lock, verify_bundle
+from self_host import Installation, atomic, project_lock, verify_bundle, run
+from dokploy_deploy import DokployDeployment
 
 
 def trusted_file(path):
@@ -72,8 +73,8 @@ def execute(installation, config_path, action, approval):
     active = installation.private_state()
     state = installation.state
     config = registry.parse(trusted_file(config_path).read_bytes())
-    registry.require(set(config) == {"manifest_url", "signature_url", "public_key",
-                     "channel", "policy", "maintenance_hour_utc"}, "Invalid update configuration")
+    required = {"manifest_url", "signature_url", "public_key", "channel", "policy", "maintenance_hour_utc"}
+    registry.require(required <= config.keys() <= required | {"dokploy"}, "Invalid update configuration")
     source = registry.origin(config["manifest_url"])
     registry.require(registry.origin(config["signature_url"]) == source, "Signature origin mismatch")
     key = trusted_file(Path(config["public_key"]))
@@ -99,6 +100,18 @@ def execute(installation, config_path, action, approval):
     if action == "check" or result != "apply":
         return
     installation.require_ready()
+    deployment = None
+    container = installation.compose("ps", "-q", "odoo", capture=True).strip()
+    networks = json.loads(run(["docker", "inspect", "--format", "{{json .NetworkSettings.Networks}}", container], capture=True))
+    if "dokploy" in config:
+        dok = config["dokploy"]
+        registry.require(set(dok) == {"api_url", "compose_id", "workspace_url", "api_key_file"}, "Invalid Dokploy configuration")
+        token_file = trusted_file(Path(dok["api_key_file"]))
+        registry.require(not token_file.stat().st_mode & 0o077, "Dokploy API key must be private")
+        deployment = DokployDeployment(dok["api_url"], dok["compose_id"], dok["workspace_url"],
+                                       token_file.read_text().strip(), installation.project, state)
+    else:
+        registry.require("dokploy-network" not in networks, "Dokploy requires authorized deployment integration")
     record(state, "downloading", **fields)
     payload = registry.fetch(manifest["bundle_url"], registry.MAX_BUNDLE)
     with tempfile.TemporaryDirectory(prefix="update-", dir=state) as name:
@@ -111,7 +124,7 @@ def execute(installation, config_path, action, approval):
         registry.require((candidate / "compose.yaml").read_text() == expected_compose,
                          "Compose changes beyond the approved application image require manual maintenance")
         record(state, "updating", **fields)
-        snapshot = installation.upgrade(candidate, migration_required=manifest["migration_required"])
+        snapshot = installation.upgrade(candidate, migration_required=manifest["migration_required"], deployment=deployment)
     record(state, "installed", **{**fields, "installed": manifest["server_version"],
                                   "last_successful_backup": str(snapshot)})
 
